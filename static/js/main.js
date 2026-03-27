@@ -1532,15 +1532,16 @@ function appendJoinerTrailSampleFromHostDisplay(ac) {
     while (ac._joinerTrailSamples.length > 20) ac._joinerTrailSamples.shift();
 }
 
-/** Joiner clock: host snapshot only (no local extrapolation between polls — avoids tick vs poll oscillation). */
+/** Joiner clock: only values from host state (display + internal sim second use host time). */
 function syncJoinerClockFromHostState(state) {
     if (!simulationJoinedSessionId || !state) return;
     if (state.simulationRate != null && isFinite(Number(state.simulationRate))) {
         simulationRate = Number(state.simulationRate);
     }
     if (state.simulationSimTimeMs == null || !isFinite(Number(state.simulationSimTimeMs))) return;
-    simulationSimTimeMs = Number(state.simulationSimTimeMs);
-    if (simulationSimTimeMs < 0) simulationSimTimeMs = 0;
+    const hostMs = Number(state.simulationSimTimeMs);
+    joinerHostDisplaySimTimeMs = hostMs;
+    simulationSimTimeMs = Math.max(0, hostMs);
 }
 
 /** Last known host radar frame per aircraft — used when a poll omits _display* so we never fall back to local route math. */
@@ -1584,6 +1585,23 @@ function preserveJoinerHeldDisplayAcrossAircraftReplace(prevList, nextList) {
     });
 }
 
+/** Joiner trail: past dots only from host-pushed samples (_joinerTrailSamples), never local route math. */
+function getJoinerTrailDotAtOrBefore(ac, targetSimSec) {
+    const samples = ac?._joinerTrailSamples;
+    if (!Array.isArray(samples) || !samples.length) return null;
+    const t = Number(targetSimSec);
+    if (!isFinite(t)) return null;
+    let best = null;
+    for (let j = samples.length - 1; j >= 0; j--) {
+        const s = samples[j];
+        if (!s || !isFinite(s.lat) || !isFinite(s.lon)) continue;
+        const ss = Number(s.simSec);
+        if (!isFinite(ss) || ss > t) continue;
+        if (!best || ss > best.ss) best = { lat: s.lat, lon: s.lon, ss };
+    }
+    return best ? { lat: best.lat, lon: best.lon } : null;
+}
+
 function getAircraftPositionAtRadarUpdate(ac, simSec, radarSec) {
     if (!ac) return null;
     // Joiner: host snapshot only; if a poll omits _display*, use last held frame — never local route integration.
@@ -1592,7 +1610,10 @@ function getAircraftPositionAtRadarUpdate(ac, simSec, radarSec) {
         const lon = (ac._displayLon != null && isFinite(ac._displayLon)) ? ac._displayLon : ac._joinerHeldDisplayLon;
         if (lat != null && isFinite(lat) && lon != null && isFinite(lon)) {
             const spawnJ = parseInt(ac.spawnTimeSec, 10) || 0;
-            if (!Number.isFinite(simSec) || simSec < spawnJ) return null;
+            const hostSec = (joinerHostDisplaySimTimeMs != null)
+                ? Math.floor(Math.max(0, joinerHostDisplaySimTimeMs) / 1000)
+                : simSec;
+            if (!Number.isFinite(hostSec) || hostSec < spawnJ) return null;
             const next = ac._displayNext || ac._joinerHeldDisplayNext || null;
             const gsUse = (ac._displayGs != null && isFinite(ac._displayGs))
                 ? ac._displayGs
@@ -2625,7 +2646,8 @@ let simulationSimTimeMs = 0;
 let simulationLastRealTickMs = 0;
 let simulationRate = 1; // 1,2,4,8,16 or -2,-4,-8,-16
 let simulationLastDrawnSecond = null;
-/** Joiners: extrapolate host simulation time between polls (wall clock × rate), re-anchored on each GET. */
+/** Joiners: sim time (ms) last received from host — used for clock display and sim-second logic; updated only in syncJoinerClockFromHostState. */
+let joinerHostDisplaySimTimeMs = null;
 // STCA state computed in same tick as aircraft position update, so projections stay in sync with display
 let stcaStateCache = { simSec: null, conflictIds: new Set(), firstBreachPairs: [] };
 
@@ -4025,6 +4047,9 @@ function formatHHMMSS(totalSeconds) {
 }
 
 function getSimulationClockSeconds() {
+    if (simulationJoinedSessionId && joinerHostDisplaySimTimeMs != null) {
+        return Math.floor(Math.max(0, joinerHostDisplaySimTimeMs) / 1000);
+    }
     return Math.floor(Math.max(0, simulationSimTimeMs) / 1000);
 }
 
@@ -4039,7 +4064,11 @@ function updateSimulationSpeedStatusUI() {
 function updateSimulationClockUI() {
     const el = document.getElementById('simulationClock');
     if (!el) return;
-    el.textContent = formatHHMMSS(getSimulationClockSeconds());
+    if (simulationJoinedSessionId && joinerHostDisplaySimTimeMs != null) {
+        el.textContent = formatHHMMSS(Math.floor(Math.max(0, joinerHostDisplaySimTimeMs) / 1000));
+    } else {
+        el.textContent = formatHHMMSS(getSimulationClockSeconds());
+    }
 }
 
 function updateSimulationClockFlashUI() {
@@ -4120,6 +4149,7 @@ function stopSimulationClock(resetUI = false) {
     simulationRate = 1;
     simulationIsPaused = false;
     simulationLastDrawnSecond = null;
+    joinerHostDisplaySimTimeMs = null;
     if (resetUI) {
         const el = document.getElementById('simulationClock');
         if (el) el.textContent = '00:00:00';
@@ -4188,6 +4218,7 @@ function stopSimulation() {
     stopJoinPpAndExeSidecars();
     clearJoinerExeAircraftPatches();
     stopJoinAssignModalPolling();
+    joinerHostDisplaySimTimeMs = null;
     simulationJoinedSessionId = null;
     simulationIsMonitorOnly = false;
     simulationJoinClientId = null;
@@ -11837,31 +11868,28 @@ function drawSimulationCanvas() {
                 removeAircraftIds.add(ac.id);
             }
 
-            // Auto IAS/MACH readout based on MODE-C (published) FL, unless a selected speed exists or user manually toggled
-            try { applyAutoSpeedReadoutMode(ac); } catch (e) {}
-
-            // Label GS:
-            // - By default, computed from aircraft DB + current MODE-C level (so it changes with altitude)
-            // - If a speed is selected / changing, use the aircraft's current Mode-S speed state
-            try {
-                const mcFeet = Number(ac.publishedModeCFeet ?? ac.modeCFeet);
-                const flNow = isFinite(mcFeet) ? Math.max(0, Math.min(500, Math.round(mcFeet / 100))) : null;
-                const hasSpeedCommand = !!(ac.speedSelectedType || ac.speedChangeStartSimSec != null);
-                if (hasSpeedCommand && ac.modeSTasKt != null && isFinite(ac.modeSTasKt)) {
-                    state.labelGs = Math.round(ac.modeSTasKt);
-                } else if (flNow != null) {
-                    const gsLabel = computeGroundSpeedKt(ac.aircraftType, flNow);
-                    if (gsLabel != null && isFinite(gsLabel)) {
-                        state.labelGs = gsLabel;
-                        // Keep Mode-S speed aligned with the default performance model when no speed command is active
-                        ac.modeSTasKt = gsLabel;
+            // Host-only on joiners: do not derive label GS or Mode-S from local performance math between polls.
+            if (!simulationJoinedSessionId) {
+                try { applyAutoSpeedReadoutMode(ac); } catch (e) {}
+                try {
+                    const mcFeet = Number(ac.publishedModeCFeet ?? ac.modeCFeet);
+                    const flNow = isFinite(mcFeet) ? Math.max(0, Math.min(500, Math.round(mcFeet / 100))) : null;
+                    const hasSpeedCommand = !!(ac.speedSelectedType || ac.speedChangeStartSimSec != null);
+                    if (hasSpeedCommand && ac.modeSTasKt != null && isFinite(ac.modeSTasKt)) {
+                        state.labelGs = Math.round(ac.modeSTasKt);
+                    } else if (flNow != null) {
+                        const gsLabel = computeGroundSpeedKt(ac.aircraftType, flNow);
+                        if (gsLabel != null && isFinite(gsLabel)) {
+                            state.labelGs = gsLabel;
+                            ac.modeSTasKt = gsLabel;
+                        }
                     }
-                }
-            } catch (e) {}
-
-            // UI GS is published-only (changes at radar updates). Keep state.labelGs aligned with published value.
+                } catch (e) {}
+            }
             if (ac.publishedLabelGsKt != null && isFinite(ac.publishedLabelGsKt)) {
                 state.labelGs = Number(ac.publishedLabelGsKt);
+            } else if (simulationJoinedSessionId && ac._displayGs != null && isFinite(ac._displayGs)) {
+                state.labelGs = Math.round(Number(ac._displayGs));
             }
 
             // Probing Level (XLV) highlight/grey logic (active only while XLV picker is open/hovering)
@@ -11913,13 +11941,15 @@ function drawSimulationCanvas() {
                 forceLabelColor = true;
             }
 
-            // Trail dots: previous radar-update positions
+            // Trail dots: host-sampled history on joiners; local route math on host/solo.
             if (trailDots > 0) {
                 simulationCtx.fillStyle = hexToRgba(acColor, 0.35);
                 for (let i = 1; i <= trailDots; i++) {
                     const tSec = simSec - i * radarSec;
                     if (tSec < (parseInt(ac.spawnTimeSec, 10) || 0)) continue;
-                    const prev = getAircraftPositionAtRadarUpdate(ac, tSec, radarSec);
+                    const prev = simulationJoinedSessionId
+                        ? getJoinerTrailDotAtOrBefore(ac, tSec)
+                        : getAircraftPositionAtRadarUpdate(ac, tSec, radarSec);
                     if (!prev || !isFinite(prev.lat) || !isFinite(prev.lon)) continue;
 
                     let prLon = prev.lon;
