@@ -2663,6 +2663,8 @@ const SIM_OPERATION_MODES = [
     }
 ];
 /** Hosted (multiplayer) sessions are always DL; host has full control. Single-user can pick any mode. */
+/** Host PUT /state and joiner GET poll interval (ms). */
+const MULTIPLAYER_STATE_SYNC_INTERVAL_MS = 50;
 const HOST_SESSION_ALLOWED_MODE_IDS = ['DL'];
 let simulationOperationModeId = 'DL';
 let simulationSessionId = null;       // set when hosting; used to push state and delete on stop
@@ -3796,7 +3798,7 @@ function applySessionStateAndOpenSimAsJoiner(sessionId, joinOpts = null) {
                 updateSimulationSpeedStatusUI();
                 if (document.getElementById('simulationModal')?.classList.contains('active')) drawSimulationCanvas();
             }).catch(() => {});
-        }, 500);
+        }, MULTIPLAYER_STATE_SYNC_INTERVAL_MS);
     }).catch(err => {
         alert('Could not join session: ' + (err.message || 'Unknown error'));
     });
@@ -15444,7 +15446,7 @@ document.addEventListener('DOMContentLoaded', async function() {
                     const state = buildSessionState();
                     if (!state) return;
                     fetch('/api/sessions/' + encodeURIComponent(simulationSessionId) + '/state', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state) }).catch(() => {});
-                }, 500);
+                }, MULTIPLAYER_STATE_SYNC_INTERVAL_MS);
             })
             .catch(() => { if (errEl) { errEl.textContent = 'Network error.'; errEl.style.display = 'block'; } });
     });
