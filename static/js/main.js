@@ -1532,14 +1532,25 @@ function appendJoinerTrailSampleFromHostDisplay(ac) {
     while (ac._joinerTrailSamples.length > 20) ac._joinerTrailSamples.shift();
 }
 
-/** Joiners: clock is only host `simulationSimTimeMs` from session state — never mirror into local simulationSimTimeMs. */
+/** Joiners: master clock from host only — monotonic (never decreases). Local simulationSimTimeMs is not used. */
 function syncJoinerClockFromHostState(state) {
     if (!simulationJoinedSessionId || !state) return;
     if (state.simulationRate != null && isFinite(Number(state.simulationRate))) {
         simulationRate = Number(state.simulationRate);
     }
     if (state.simulationSimTimeMs == null || !isFinite(Number(state.simulationSimTimeMs))) return;
-    joinerHostDisplaySimTimeMs = Math.max(0, Number(state.simulationSimTimeMs));
+    const hostMs = Math.max(0, Number(state.simulationSimTimeMs));
+    joinerHostDisplaySimTimeMs = Math.max(joinerHostDisplaySimTimeMs ?? 0, hostMs);
+    joinerLastAppliedHostSimTimeMs = Math.max(joinerLastAppliedHostSimTimeMs ?? 0, hostMs);
+}
+
+/** Drop incoming session state if it has no host time or is older than the last applied (out-of-order HTTP). */
+function shouldIgnoreJoinerIncomingState(state) {
+    if (!simulationJoinedSessionId || !state) return false;
+    if (state.simulationSimTimeMs == null || !isFinite(Number(state.simulationSimTimeMs))) return true;
+    const t = Number(state.simulationSimTimeMs);
+    if (joinerLastAppliedHostSimTimeMs != null && t < joinerLastAppliedHostSimTimeMs) return true;
+    return false;
 }
 
 /** Last known host radar frame per aircraft — used when a poll omits _display* so we never fall back to local route math. */
@@ -2642,8 +2653,10 @@ let simulationSimTimeMs = 0;
 let simulationLastRealTickMs = 0;
 let simulationRate = 1; // 1,2,4,8,16 or -2,-4,-8,-16
 let simulationLastDrawnSecond = null;
-/** Joiners: authoritative host session clock (ms), from state only — updated only in syncJoinerClockFromHostState. */
+/** Joiners: authoritative host session clock (ms), monotonic — updated only from accepted host state. */
 let joinerHostDisplaySimTimeMs = null;
+/** Joiners: last applied host `simulationSimTimeMs` (reject out-of-order / stale GET responses). */
+let joinerLastAppliedHostSimTimeMs = null;
 // STCA state computed in same tick as aircraft position update, so projections stay in sync with display
 let stcaStateCache = { simSec: null, conflictIds: new Set(), firstBreachPairs: [] };
 
@@ -3551,6 +3564,7 @@ function stripIncomingSpeedSelectionForExeJoiner() {
 
 function applySessionState(state) {
     if (!state) return;
+    if (shouldIgnoreJoinerIncomingState(state)) return;
     // PP: host master for trajectory + Mode-C + GS; poll replaces aircraft from GET (label offsets preserved).
     if (isJoinerPpClient() && !simulationJoinPpAwaitingFullState && window.simulationData && Array.isArray(window.simulationData.aircraft)) {
         applySessionStateForPpJoiner(state);
@@ -4122,10 +4136,17 @@ function simulationClockTick() {
             simulationSimTimeMs += dt * simulationRate;
             if (simulationSimTimeMs < 0) simulationSimTimeMs = 0;
         }
-        // Joiners: local simulationSimTimeMs is unused for time; clock is host-only via joinerHostDisplaySimTimeMs + getEffectiveSimulationSimTimeMs().
     }
-    updateSimulationClockUI();
+    // Joiners: no local clock UI — master time updates only on host GET (MULTIPLAYER_STATE_SYNC_INTERVAL_MS).
+    if (!simulationJoinedSessionId) {
+        updateSimulationClockUI();
+    }
     updateSimulationClockFlashUI();
+
+    // Joiners: no local sim-second integration or tick-based redraw; host poll applies state + clock + draw.
+    if (simulationJoinedSessionId) {
+        return;
+    }
 
     // Redraw the simulation at least once per sim-second so spawns (e.g. 10s) appear without user interaction.
     try {
@@ -4178,6 +4199,7 @@ function stopSimulationClock(resetUI = false) {
     simulationIsPaused = false;
     simulationLastDrawnSecond = null;
     joinerHostDisplaySimTimeMs = null;
+    joinerLastAppliedHostSimTimeMs = null;
     if (resetUI) {
         const el = document.getElementById('simulationClock');
         if (el) el.textContent = '00:00:00';
@@ -4247,6 +4269,7 @@ function stopSimulation() {
     clearJoinerExeAircraftPatches();
     stopJoinAssignModalPolling();
     joinerHostDisplaySimTimeMs = null;
+    joinerLastAppliedHostSimTimeMs = null;
     simulationJoinedSessionId = null;
     simulationIsMonitorOnly = false;
     simulationJoinClientId = null;
