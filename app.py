@@ -1,0 +1,751 @@
+#!/usr/bin/env python3
+"""
+Air Traffic Control Simulator - Web Application
+Main Flask server file
+"""
+
+import copy
+import json
+import os
+import sqlite3
+import threading
+import time
+import uuid
+
+from flask import Flask, render_template, request, jsonify
+
+app = Flask(__name__)
+
+# In-memory active simulation sessions (hosted). Key: session_id, Value: session dict with state.
+_sessions = {}
+
+# PP vertical merge disabled (speed/ALV/Mode-S come from host state + pp-lateral commands).
+_pp_vertical_by_session = {}
+_pp_vertical_lock = threading.RLock()
+PP_VERTICAL_KEYS = frozenset()
+
+# PP → host only (not merged on GET; EXE never sees this). Host polls lateral, ALV, speed commands.
+_pp_lateral_by_session = {}
+PP_LATERAL_CMD_TYPES = frozenset({'DCT', 'HDG', 'DCT_PATH', 'APPLY_PATH', 'ALV', 'SPD'})
+
+# Directory for shared data (sectors/exercises) - same for all clients
+DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+SECTORS_FILE = os.path.join(DATA_DIR, 'sectors.json')
+EXERCISES_FILE = os.path.join(DATA_DIR, 'exercises.json')
+AIRCRAFT_OVERRIDES_FILE = os.path.join(DATA_DIR, 'aircraft_db_overrides.json')
+TURN_RATE_BANDS_FILE = os.path.join(DATA_DIR, 'turn_rate_bands.json')
+SIM_SETTINGS_PRESETS_FILE = os.path.join(DATA_DIR, 'sim_settings_presets.json')
+JOIN_SLOTS_DB = os.path.join(DATA_DIR, 'session_join_slots.sqlite3')
+JOIN_SLOT_EXCLUSIVE_ROLES = frozenset({'EXE', 'PLN', 'INSTR', 'EVAL'})
+JOIN_SLOT_ALLOWED_ROLES = frozenset({'EXE', 'PLN', 'INSTR', 'EVAL', 'OBS', 'PP'})
+JOIN_SLOT_NON_EXCLUSIVE_ROLES = frozenset({'OBS', 'PP'})  # no DB row; unlimited users
+JOIN_SLOT_TTL_SEC = 10.0  # drop slot ~10s after last heartbeat (disconnect)
+_join_slots_lock = threading.RLock()
+
+
+def _merge_pp_vertical_into_state(session_id, state):
+    """Apply latest PP vertical patches onto a session state dict (mutates state)."""
+    if not isinstance(state, dict):
+        return
+    with _pp_vertical_lock:
+        ov_all = dict(_pp_vertical_by_session.get(session_id) or {})
+    if not ov_all:
+        return
+    sim = state.get('simulationData') or {}
+    aircraft = sim.get('aircraft')
+    if not isinstance(aircraft, list):
+        return
+    for ac in aircraft:
+        if not isinstance(ac, dict):
+            continue
+        aid = ac.get('id')
+        if aid is None:
+            continue
+        patch = ov_all.get(str(aid))
+        if not isinstance(patch, dict):
+            continue
+        for k, v in patch.items():
+            if k in PP_VERTICAL_KEYS:
+                ac[k] = v
+
+
+def _join_slots_run(fn):
+    """Run fn(conn) with a short-lived SQLite connection (shared across workers)."""
+    _ensure_data_dir()
+    with _join_slots_lock:
+        conn = sqlite3.connect(JOIN_SLOTS_DB, timeout=20, check_same_thread=False)
+        try:
+            conn.execute(
+                '''CREATE TABLE IF NOT EXISTS session_join_slots (
+                    session_id TEXT NOT NULL,
+                    atc_sector_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    client_id TEXT NOT NULL,
+                    last_seen REAL NOT NULL,
+                    PRIMARY KEY (session_id, atc_sector_id, role)
+                )'''
+            )
+            conn.execute(
+                '''CREATE TABLE IF NOT EXISTS session_pp_presence (
+                    session_id TEXT NOT NULL,
+                    atc_sector_id TEXT NOT NULL,
+                    client_id TEXT NOT NULL,
+                    last_seen REAL NOT NULL,
+                    PRIMARY KEY (session_id, atc_sector_id, client_id)
+                )'''
+            )
+            conn.commit()
+            return fn(conn)
+        finally:
+            conn.close()
+
+
+def _join_slots_prune(conn, now=None):
+    t = now if now is not None else time.time()
+    conn.execute(
+        'DELETE FROM session_join_slots WHERE (? - last_seen) > ?',
+        (t, JOIN_SLOT_TTL_SEC),
+    )
+    conn.execute(
+        'DELETE FROM session_pp_presence WHERE (? - last_seen) > ?',
+        (t, JOIN_SLOT_TTL_SEC),
+    )
+
+
+def _join_slots_prune_stale_global():
+    """Expire disconnected users' slots (no heartbeat within TTL). Must run on hot paths:
+    join-slots alone is not enough if nobody has the join modal open."""
+    def work(conn):
+        _join_slots_prune(conn, time.time())
+        conn.commit()
+
+    try:
+        _join_slots_run(work)
+    except Exception:
+        pass
+
+
+def _ensure_data_dir():
+    os.makedirs(DATA_DIR, exist_ok=True)
+
+
+def _read_json(path, default):
+    _ensure_data_dir()
+    if not os.path.isfile(path):
+        return default
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return default
+
+
+def _write_json(path, data):
+    _ensure_data_dir()
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+
+
+@app.route('/')
+def index():
+    """Main index page with navigation buttons"""
+    return render_template('index.html')
+
+
+@app.route('/health')
+def health():
+    """Health check endpoint"""
+    return {'status': 'ok', 'service': 'ATC Simulator'}
+
+
+@app.route('/api/sectors', methods=['GET'])
+def api_get_sectors():
+    """Return sectors shared across all clients."""
+    data = _read_json(SECTORS_FILE, [])
+    return jsonify({'sectors': data if isinstance(data, list) else []})
+
+
+@app.route('/api/sectors', methods=['POST', 'PUT'])
+def api_save_sectors():
+    """Save sectors (shared across all clients)."""
+    try:
+        body = request.get_json(force=True, silent=True) or {}
+        sectors = body.get('sectors', [])
+        if not isinstance(sectors, list):
+            sectors = []
+        _write_json(SECTORS_FILE, sectors)
+        return jsonify({'ok': True})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+
+
+@app.route('/api/exercises', methods=['GET'])
+def api_get_exercises():
+    """Return exercises shared across all clients."""
+    data = _read_json(EXERCISES_FILE, [])
+    return jsonify({'exercises': data if isinstance(data, list) else []})
+
+
+@app.route('/api/exercises', methods=['POST', 'PUT'])
+def api_save_exercises():
+    """Save exercises (shared across all clients)."""
+    try:
+        body = request.get_json(force=True, silent=True) or {}
+        exercises = body.get('exercises', [])
+        if not isinstance(exercises, list):
+            exercises = []
+        _write_json(EXERCISES_FILE, exercises)
+        return jsonify({'ok': True})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+
+
+@app.route('/api/aircraft-db-overrides', methods=['GET'])
+def api_get_aircraft_db_overrides():
+    """Return aircraft DB overrides (raw text) shared across all clients."""
+    data = _read_json(AIRCRAFT_OVERRIDES_FILE, {})
+    raw = data.get('raw', '') if isinstance(data, dict) else ''
+    return jsonify({'raw': raw})
+
+
+@app.route('/api/aircraft-db-overrides', methods=['POST', 'PUT'])
+def api_save_aircraft_db_overrides():
+    """Save aircraft DB overrides (shared across all clients)."""
+    try:
+        body = request.get_json(force=True, silent=True) or {}
+        raw = body.get('raw', '')
+        if not isinstance(raw, str):
+            raw = ''
+        _write_json(AIRCRAFT_OVERRIDES_FILE, {'raw': raw})
+        return jsonify({'ok': True})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+
+
+@app.route('/api/turn-rate-bands', methods=['GET'])
+def api_get_turn_rate_bands():
+    """Return turn rate bands (turn radius config) shared across all clients."""
+    data = _read_json(TURN_RATE_BANDS_FILE, [])
+    bands = data if isinstance(data, list) else []
+    return jsonify({'bands': bands})
+
+
+@app.route('/api/turn-rate-bands', methods=['POST', 'PUT'])
+def api_save_turn_rate_bands():
+    """Save turn rate bands (shared across all clients)."""
+    try:
+        body = request.get_json(force=True, silent=True) or {}
+        bands = body.get('bands', [])
+        if not isinstance(bands, list):
+            bands = []
+        _write_json(TURN_RATE_BANDS_FILE, bands)
+        return jsonify({'ok': True})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+
+
+@app.route('/api/sim-settings-presets', methods=['GET'])
+def api_get_sim_settings_presets():
+    """Return all named sim settings presets (shared across all clients)."""
+    data = _read_json(SIM_SETTINGS_PRESETS_FILE, [])
+    presets = data if isinstance(data, list) else []
+    return jsonify({'presets': presets})
+
+
+@app.route('/api/sim-settings-presets', methods=['POST'])
+def api_save_sim_settings_preset():
+    """Save a new named preset (shared across all clients). Body: { "name": "...", "settings": { ... } }."""
+    try:
+        body = request.get_json(force=True, silent=True) or {}
+        name = (body.get('name') or '').strip()
+        if not name:
+            return jsonify({'ok': False, 'error': 'Name is required'}), 400
+        settings = body.get('settings')
+        if not isinstance(settings, dict):
+            return jsonify({'ok': False, 'error': 'settings object is required'}), 400
+        presets = _read_json(SIM_SETTINGS_PRESETS_FILE, [])
+        if not isinstance(presets, list):
+            presets = []
+        import time
+        preset_id = str(int(time.time() * 1000))
+        presets.append({
+            'id': preset_id,
+            'name': name,
+            'createdAt': preset_id,
+            'settings': settings
+        })
+        _write_json(SIM_SETTINGS_PRESETS_FILE, presets)
+        return jsonify({'ok': True, 'id': preset_id})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+
+
+# --- Simulation sessions (Host / Join) ---
+
+@app.route('/api/sessions', methods=['GET'])
+def api_list_sessions():
+    """List active sessions (for Join)."""
+    _join_slots_prune_stale_global()
+    out = []
+    for sid, s in list(_sessions.items()):
+        if not s.get('state'):
+            continue
+        out.append({
+            'id': sid,
+            'name': s.get('name', ''),
+            'mode': s.get('mode', 'DL'),
+            'exerciseName': s.get('exerciseName', ''),
+            'sectorName': s.get('sectorName', ''),
+        })
+    return jsonify({'sessions': out})
+
+
+@app.route('/api/sessions/check-name', methods=['GET'])
+def api_check_session_name():
+    """Check if a session name is available (no duplicate active names)."""
+    name = (request.args.get('name') or '').strip()
+    if not name:
+        return jsonify({'available': False, 'error': 'Name is required'}), 400
+    for s in _sessions.values():
+        if (s.get('name') or '').strip().lower() == name.lower():
+            return jsonify({'available': False})
+    return jsonify({'available': True})
+
+
+@app.route('/api/sessions', methods=['POST'])
+def api_create_session():
+    """Create a new hosted session. Body: name, exerciseId, sectorId, exerciseName, sectorName. Mode is always DL."""
+    try:
+        body = request.get_json(force=True, silent=True) or {}
+        name = (body.get('name') or '').strip()
+        if not name:
+            return jsonify({'ok': False, 'error': 'Session name is required'}), 400
+        for s in _sessions.values():
+            if (s.get('name') or '').strip().lower() == name.lower():
+                return jsonify({'ok': False, 'error': 'Session name already in use'}), 409
+        session_id = str(uuid.uuid4())
+        # Hosted sessions are always DL (host full control); client cannot override.
+        _sessions[session_id] = {
+            'id': session_id,
+            'name': name,
+            'mode': 'DL',
+            'exerciseId': body.get('exerciseId'),
+            'sectorId': body.get('sectorId'),
+            'exerciseName': body.get('exerciseName', ''),
+            'sectorName': body.get('sectorName', ''),
+            'createdAt': time.time(),
+            'state': None,
+        }
+        return jsonify({'ok': True, 'sessionId': session_id, 'name': name, 'mode': _sessions[session_id]['mode']})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+
+
+class JoinSlotClaimConflict(Exception):
+    """Raised when an exclusive role is already held by another client."""
+
+
+@app.route('/api/sessions/<session_id>/join-slots', methods=['GET'])
+def api_get_join_slots(session_id):
+    """List active exclusive slots; pass ?clientId= so UI can mark occupiedByOther."""
+    if session_id not in _sessions:
+        return jsonify({'error': 'Session not found'}), 404
+    viewer = (request.args.get('clientId') or '').strip()
+
+    def work(conn):
+        now = time.time()
+        _join_slots_prune(conn, now)
+        cur = conn.execute(
+            'SELECT atc_sector_id, role, client_id FROM session_join_slots WHERE session_id = ?',
+            (session_id,),
+        )
+        taken = []
+        for atc_id, role, cid in cur.fetchall():
+            if role not in JOIN_SLOT_EXCLUSIVE_ROLES:
+                continue
+            cid = cid or ''
+            taken.append({
+                'atcSectorId': atc_id,
+                'role': role,
+                'clientId': cid,
+                'occupiedByOther': bool(cid and cid != viewer),
+            })
+        cur2 = conn.execute(
+            'SELECT DISTINCT atc_sector_id FROM session_pp_presence WHERE session_id = ? AND (? - last_seen) <= ?',
+            (session_id, now, JOIN_SLOT_TTL_SEC),
+        )
+        pp_sectors = [row[0] for row in cur2.fetchall() if row and row[0]]
+        conn.commit()
+        return taken, pp_sectors
+
+    taken, pp_sectors = _join_slots_run(work)
+    return jsonify({'taken': taken, 'ppSectors': pp_sectors})
+
+
+@app.route('/api/sessions/<session_id>/join-slots/claim', methods=['POST'])
+def api_claim_join_slot(session_id):
+    """Reserve an exclusive role (one holder per session+sector+role). OBS and PP do not use DB."""
+    if session_id not in _sessions:
+        return jsonify({'ok': False, 'error': 'Session not found'}), 404
+    body = request.get_json(force=True, silent=True) or {}
+    client_id = (body.get('clientId') or '').strip()
+    atc_sector_id = (body.get('atcSectorId') or '').strip()
+    role = (body.get('role') or '').strip().upper()
+    if not client_id or not atc_sector_id or not role:
+        return jsonify({'ok': False, 'error': 'clientId, atcSectorId and role are required'}), 400
+    if role not in JOIN_SLOT_ALLOWED_ROLES:
+        return jsonify({'ok': False, 'error': 'Invalid role'}), 400
+    if role in JOIN_SLOT_NON_EXCLUSIVE_ROLES:
+        return jsonify({'ok': True})
+
+    try:
+        def work(conn):
+            now = time.time()
+            _join_slots_prune(conn, now)
+            cur = conn.execute(
+                '''SELECT client_id, last_seen FROM session_join_slots
+                   WHERE session_id = ? AND atc_sector_id = ? AND role = ?''',
+                (session_id, atc_sector_id, role),
+            )
+            row = cur.fetchone()
+            if row:
+                other_id, last_seen = row[0], float(row[1] or 0)
+                if other_id and other_id != client_id and (now - last_seen) <= JOIN_SLOT_TTL_SEC:
+                    raise JoinSlotClaimConflict()
+            conn.execute(
+                '''INSERT OR REPLACE INTO session_join_slots
+                   (session_id, atc_sector_id, role, client_id, last_seen)
+                   VALUES (?, ?, ?, ?, ?)''',
+                (session_id, atc_sector_id, role, client_id, now),
+            )
+            conn.commit()
+
+        _join_slots_run(work)
+        return jsonify({'ok': True})
+    except JoinSlotClaimConflict:
+        return jsonify({'ok': False, 'error': 'Role already taken'}), 409
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+@app.route('/api/sessions/<session_id>/join-slots/heartbeat', methods=['POST'])
+def api_heartbeat_join_slot(session_id):
+    """Refresh lease for an exclusive slot."""
+    if session_id not in _sessions:
+        return jsonify({'ok': False, 'error': 'Session not found'}), 404
+    body = request.get_json(force=True, silent=True) or {}
+    client_id = (body.get('clientId') or '').strip()
+    atc_sector_id = (body.get('atcSectorId') or '').strip()
+    role = (body.get('role') or '').strip().upper()
+    if not client_id:
+        return jsonify({'ok': False, 'error': 'clientId required'}), 400
+    if role in JOIN_SLOT_NON_EXCLUSIVE_ROLES or role not in JOIN_SLOT_EXCLUSIVE_ROLES:
+        return jsonify({'ok': True})
+
+    def work(conn):
+        now = time.time()
+        _join_slots_prune(conn, now)
+        cur = conn.execute(
+            '''UPDATE session_join_slots SET last_seen = ?
+               WHERE session_id = ? AND atc_sector_id = ? AND role = ? AND client_id = ?''',
+            (now, session_id, atc_sector_id, role, client_id),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+    ok = _join_slots_run(work)
+    if not ok:
+        return jsonify({'ok': False, 'error': 'No active claim'}), 404
+    return jsonify({'ok': True})
+
+
+@app.route('/api/sessions/<session_id>/join-slots/release', methods=['POST'])
+def api_release_join_slots(session_id):
+    """Release all exclusive slots for this client in this session."""
+    body = request.get_json(force=True, silent=True) or {}
+    client_id = (body.get('clientId') or '').strip()
+    if not client_id:
+        return jsonify({'ok': False, 'error': 'clientId required'}), 400
+
+    def work(conn):
+        conn.execute(
+            'DELETE FROM session_join_slots WHERE session_id = ? AND client_id = ?',
+            (session_id, client_id),
+        )
+        conn.execute(
+            'DELETE FROM session_pp_presence WHERE session_id = ? AND client_id = ?',
+            (session_id, client_id),
+        )
+        conn.commit()
+
+    _join_slots_run(work)
+    return jsonify({'ok': True})
+
+
+@app.route('/api/sessions/<session_id>/join-slots/pp-presence', methods=['POST'])
+def api_pp_presence_heartbeat(session_id):
+    """PP (and similar) clients heartbeat so EXE can know a PP is active on this ATC sector."""
+    if session_id not in _sessions:
+        return jsonify({'ok': False, 'error': 'Session not found'}), 404
+    body = request.get_json(force=True, silent=True) or {}
+    client_id = (body.get('clientId') or '').strip()
+    atc_sector_id = (body.get('atcSectorId') or '').strip()
+    if not client_id or not atc_sector_id:
+        return jsonify({'ok': False, 'error': 'clientId and atcSectorId are required'}), 400
+
+    def work(conn):
+        now = time.time()
+        _join_slots_prune(conn, now)
+        conn.execute(
+            '''INSERT OR REPLACE INTO session_pp_presence
+               (session_id, atc_sector_id, client_id, last_seen)
+               VALUES (?, ?, ?, ?)''',
+            (session_id, atc_sector_id, client_id, now),
+        )
+        conn.commit()
+
+    _join_slots_run(work)
+    return jsonify({'ok': True})
+
+
+@app.route('/api/sessions/<session_id>/pp-vertical', methods=['POST'])
+def api_pp_vertical_push(session_id):
+    """PP client: optional vertical keys (currently none); speed/ALV use pp-lateral."""
+    if session_id not in _sessions:
+        return jsonify({'ok': False, 'error': 'Session not found'}), 404
+    body = request.get_json(force=True, silent=True) or {}
+    client_id = (body.get('clientId') or '').strip()
+    aircraft = body.get('aircraft')
+    if not client_id:
+        return jsonify({'ok': False, 'error': 'clientId required'}), 400
+    if not isinstance(aircraft, dict):
+        return jsonify({'ok': False, 'error': 'aircraft map required'}), 400
+
+    with _pp_vertical_lock:
+        bucket = _pp_vertical_by_session.setdefault(session_id, {})
+        for aid, patch in aircraft.items():
+            if not isinstance(patch, dict):
+                continue
+            key = str(aid)
+            cleaned = {k: v for k, v in patch.items() if k in PP_VERTICAL_KEYS}
+            if not cleaned:
+                continue
+            prev = bucket.get(key)
+            if isinstance(prev, dict):
+                prev.update(cleaned)
+                bucket[key] = prev
+            else:
+                bucket[key] = cleaned
+    return jsonify({'ok': True})
+
+
+def _clean_pp_lateral_aircraft_patch(patch):
+    """Keep cmdSeq + cmd object with allowed type."""
+    if not isinstance(patch, dict):
+        return None
+    out = {}
+    try:
+        out['cmdSeq'] = int(patch.get('cmdSeq'))
+    except (TypeError, ValueError):
+        return None
+    cmd = patch.get('cmd')
+    if not isinstance(cmd, dict):
+        return None
+    ctype = (cmd.get('type') or '').strip().upper()
+    if ctype not in PP_LATERAL_CMD_TYPES:
+        return None
+    cleaned_cmd = {'type': ctype}
+    if ctype == 'DCT':
+        try:
+            cleaned_cmd['wpIdx'] = int(cmd.get('wpIdx'))
+        except (TypeError, ValueError):
+            return None
+        cleaned_cmd['immediate'] = bool(cmd.get('immediate', True))
+    elif ctype == 'HDG':
+        try:
+            cleaned_cmd['headingDeg'] = int(cmd.get('headingDeg'))
+        except (TypeError, ValueError):
+            return None
+        cleaned_cmd['immediate'] = bool(cmd.get('immediate', True))
+    elif ctype == 'DCT_PATH':
+        pts = cmd.get('pathPoints')
+        if not isinstance(pts, list) or not pts:
+            return None
+        path_points = []
+        for p in pts:
+            if not isinstance(p, dict):
+                continue
+            try:
+                lat = float(p.get('lat'))
+                lon = float(p.get('lon'))
+            except (TypeError, ValueError):
+                continue
+            if not (isinstance(lat, (int, float)) and isinstance(lon, (int, float))):
+                continue
+            name = p.get('name')
+            path_points.append({
+                'lat': lat,
+                'lon': lon,
+                'name': (name if isinstance(name, str) else '') or '',
+            })
+        if not path_points:
+            return None
+        try:
+            rj = int(cmd.get('rejoinPointIdx'))
+        except (TypeError, ValueError):
+            return None
+        cleaned_cmd['pathPoints'] = path_points
+        cleaned_cmd['rejoinPointIdx'] = rj
+    elif ctype == 'APPLY_PATH':
+        pts = cmd.get('pathPoints')
+        if not isinstance(pts, list) or not pts:
+            return None
+        path_points = []
+        for p in pts:
+            if not isinstance(p, dict):
+                continue
+            try:
+                lat = float(p.get('lat'))
+                lon = float(p.get('lon'))
+            except (TypeError, ValueError):
+                continue
+            if not (isinstance(lat, (int, float)) and isinstance(lon, (int, float))):
+                continue
+            name = p.get('name')
+            path_points.append({
+                'lat': lat,
+                'lon': lon,
+                'name': (name if isinstance(name, str) else '') or '',
+            })
+        if not path_points:
+            return None
+        cleaned_cmd['pathPoints'] = path_points
+    elif ctype == 'ALV':
+        try:
+            tf = int(cmd.get('targetFl'))
+        except (TypeError, ValueError):
+            return None
+        if tf < 0 or tf > 500 or (tf % 10) != 0:
+            return None
+        cleaned_cmd['targetFl'] = tf
+    elif ctype == 'SPD':
+        st = (cmd.get('speedType') or '').strip().upper()
+        if st not in ('IAS', 'MACH'):
+            return None
+        cleaned_cmd['speedType'] = st
+        if st == 'IAS':
+            try:
+                iv = int(cmd.get('value'))
+            except (TypeError, ValueError):
+                return None
+            if iv < 0 or iv > 500 or (iv % 10) != 0:
+                return None
+            cleaned_cmd['value'] = iv
+        else:
+            try:
+                fv = float(cmd.get('value'))
+            except (TypeError, ValueError):
+                return None
+            if fv < 0.29 or fv > 0.96:
+                return None
+            cleaned_cmd['value'] = round(fv, 2)
+    out['cmd'] = cleaned_cmd
+    return out
+
+
+@app.route('/api/sessions/<session_id>/pp-lateral', methods=['GET', 'POST'])
+def api_pp_lateral(session_id):
+    """PP POST: lateral commands for host only. GET: host polls (not used by EXE)."""
+    if session_id not in _sessions:
+        return jsonify({'ok': False, 'error': 'Session not found'}), 404
+    if request.method == 'GET':
+        with _pp_vertical_lock:
+            snap = copy.deepcopy(_pp_lateral_by_session.get(session_id) or {})
+        return jsonify({'ok': True, 'aircraft': snap})
+    body = request.get_json(force=True, silent=True) or {}
+    client_id = (body.get('clientId') or '').strip()
+    aircraft = body.get('aircraft')
+    if not client_id:
+        return jsonify({'ok': False, 'error': 'clientId required'}), 400
+    if not isinstance(aircraft, dict):
+        return jsonify({'ok': False, 'error': 'aircraft map required'}), 400
+
+    with _pp_vertical_lock:
+        bucket = _pp_lateral_by_session.setdefault(session_id, {})
+        for aid, patch in aircraft.items():
+            cleaned = _clean_pp_lateral_aircraft_patch(patch)
+            if cleaned:
+                bucket[str(aid)] = cleaned
+    return jsonify({'ok': True})
+
+
+@app.route('/api/sessions/<session_id>/state', methods=['PUT'])
+def api_update_session_state(session_id):
+    """Host pushes simulation state (called periodically by host)."""
+    s = _sessions.get(session_id)
+    if not s:
+        return jsonify({'ok': False, 'error': 'Session not found'}), 404
+    _join_slots_prune_stale_global()
+    try:
+        body = request.get_json(force=True, silent=True) or {}
+        s['state'] = body
+        return jsonify({'ok': True})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+
+
+@app.route('/api/sessions/<session_id>', methods=['GET'])
+def api_get_session(session_id):
+    """Get session metadata and current state (for Join)."""
+    s = _sessions.get(session_id)
+    if not s:
+        return jsonify({'error': 'Session not found'}), 404
+    state = s.get('state')
+    if not state:
+        return jsonify({'error': 'Session has no state yet'}), 404
+    _join_slots_prune_stale_global()
+    state_out = copy.deepcopy(state)
+    _merge_pp_vertical_into_state(session_id, state_out)
+    return jsonify({
+        'id': s['id'],
+        'name': s.get('name', ''),
+        'mode': s.get('mode', 'DL'),
+        'exerciseName': s.get('exerciseName', ''),
+        'sectorName': s.get('sectorName', ''),
+        'state': state_out,
+    })
+
+
+@app.route('/api/sessions/<session_id>', methods=['DELETE'])
+def api_delete_session(session_id):
+    """Remove session (e.g. when host stops simulation)."""
+    def work(conn):
+        conn.execute('DELETE FROM session_join_slots WHERE session_id = ?', (session_id,))
+        conn.execute('DELETE FROM session_pp_presence WHERE session_id = ?', (session_id,))
+        conn.commit()
+
+    try:
+        _join_slots_run(work)
+    except Exception:
+        pass
+    if session_id in _sessions:
+        del _sessions[session_id]
+    with _pp_vertical_lock:
+        _pp_vertical_by_session.pop(session_id, None)
+        _pp_lateral_by_session.pop(session_id, None)
+    return jsonify({'ok': True})
+
+
+if __name__ == '__main__':
+    import argparse
+
+    default_port = int(os.environ.get('PORT', '5000'))
+    parser = argparse.ArgumentParser(description='Air Traffic Control Simulator')
+    parser.add_argument('--host', default='0.0.0.0', help='Host to bind to (default: 0.0.0.0)')
+    parser.add_argument('--port', type=int, default=default_port, help='Port (default: PORT env or 5000)')
+    args = parser.parse_args()
+
+    print('Starting Air Traffic Control Simulator (development server)')
+    print(f'Server running on http://{args.host}:{args.port}')
+
+    app.run(host=args.host, port=args.port, debug=True, use_reloader=False)

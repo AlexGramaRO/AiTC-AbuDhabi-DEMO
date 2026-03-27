@@ -1,0 +1,2502 @@
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background: linear-gradient(135deg, rgba(10, 25, 41, 0.75) 0%, rgba(26, 47, 74, 0.7) 50%, rgba(44, 62, 80, 0.75) 100%),
+        url('../images/Background_v2.png') center center / cover no-repeat fixed;
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    color: #f5f7fa;
+}
+
+.container {
+    width: 100%;
+    max-width: 1200px;
+    padding: 2rem;
+    padding-top: 67.5vh;
+    text-align: center;
+}
+
+.subtitle {
+    font-size: 1.2rem;
+    opacity: 0.9;
+    font-weight: 300;
+}
+
+.button-row {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 3rem;
+    margin: 4rem 0;
+    flex-wrap: wrap;
+}
+
+.button-row .btn-center {
+    order: 1;
+}
+
+.button-row .btn-side {
+    order: 2;
+}
+
+/* Landing page: wireframe metallic buttons with slow shine */
+.container .button-row .btn {
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(145deg, #2a2d32 0%, #1c1e22 50%, #25282d 100%);
+    border: 2px solid rgba(120, 125, 135, 0.6);
+    border-radius: 6px;
+    padding: 1rem 1.75rem;
+    color: rgba(245, 247, 250, 0.95);
+    font-size: 1.3rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.3s ease, color 0.3s ease, transform 0.3s ease;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+.container .button-row .btn .btn-icon {
+    font-size: 2rem;
+}
+.container .button-row .btn .btn-text {
+    font-size: 1rem;
+}
+.container .button-row .btn::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: -100%;
+    width: 60%;
+    height: 100%;
+    background: linear-gradient(
+        105deg,
+        transparent 0%,
+        transparent 40%,
+        rgba(255, 255, 255, 0.08) 50%,
+        transparent 60%,
+        transparent 100%
+    );
+    animation: btn-shine 6s ease-in-out infinite;
+}
+@keyframes btn-shine {
+    0% { left: -100%; }
+    25% { left: 100%; }
+    100% { left: 100%; }
+}
+.container .button-row .btn:hover {
+    border-color: rgba(160, 165, 175, 0.8);
+    color: #fff;
+    transform: translateY(-3px);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.container .button-row .btn .btn-icon,
+.container .button-row .btn .btn-text {
+    position: relative;
+    z-index: 1;
+}
+
+.btn {
+    background: rgba(44, 62, 80, 0.8);
+    border: 2px solid rgba(74, 144, 226, 0.3);
+    border-radius: 8px;
+    padding: 2.5rem 2rem;
+    color: #f5f7fa;
+    font-size: 1.3rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1rem;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
+}
+
+.btn-side {
+    min-width: 200px;
+    flex: 0 1 auto;
+}
+
+.btn-center {
+    min-width: 220px;
+    flex: 0 0 auto;
+}
+
+.btn-round {
+    border-radius: 8px;
+    min-width: 200px;
+    padding: 2.5rem 2rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+}
+
+.btn:hover {
+    transform: translateY(-5px);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.2);
+    border-color: rgba(255, 255, 255, 0.4);
+}
+
+.btn:active {
+    transform: translateY(-2px);
+}
+
+.btn-icon {
+    font-size: 3rem;
+    display: block;
+}
+
+.btn-text {
+    font-size: 1.2rem;
+    letter-spacing: 1px;
+}
+
+.btn-primary {
+    background: linear-gradient(135deg, #4a90e2 0%, #357abd 100%);
+    border-color: rgba(74, 144, 226, 0.5);
+    color: #ffffff;
+}
+
+.btn-primary:hover {
+    background: linear-gradient(135deg, #357abd 0%, #2a5f94 100%);
+    border-color: rgba(74, 144, 226, 0.8);
+}
+
+.btn-secondary {
+    background: linear-gradient(135deg, #5ba3f5 0%, #4a90e2 100%);
+    border-color: rgba(91, 163, 245, 0.5);
+    color: #ffffff;
+}
+
+.btn-secondary:hover {
+    background: linear-gradient(135deg, #4a90e2 0%, #357abd 100%);
+    border-color: rgba(91, 163, 245, 0.8);
+}
+
+.btn-tertiary {
+    background: linear-gradient(135deg, #00bcd4 0%, #0097a7 100%);
+    border-color: rgba(0, 188, 212, 0.5);
+    color: #ffffff;
+}
+
+.btn-tertiary:hover {
+    background: linear-gradient(135deg, #0097a7 0%, #00838f 100%);
+    border-color: rgba(0, 188, 212, 0.8);
+}
+
+.btn-success {
+    background: linear-gradient(135deg, #ff8c42 0%, #ff6b1a 100%);
+    border-color: rgba(255, 140, 66, 0.5);
+    color: #ffffff;
+    box-shadow: 0 4px 15px rgba(255, 140, 66, 0.3);
+}
+
+.btn-success:hover {
+    background: linear-gradient(135deg, #ff6b1a 0%, #e55a0f 100%);
+    border-color: rgba(255, 140, 66, 0.8);
+    transform: translateY(-5px) scale(1.05);
+    box-shadow: 0 6px 20px rgba(255, 140, 66, 0.4);
+}
+
+.btn-danger {
+    background: linear-gradient(135deg, #e74c3c 0%, #c0392b 100%);
+    border-color: rgba(231, 76, 60, 0.5);
+    color: #ffffff;
+    box-shadow: 0 4px 15px rgba(231, 76, 60, 0.3);
+}
+
+.btn-danger:hover {
+    background: linear-gradient(135deg, #c0392b 0%, #a93226 100%);
+    border-color: rgba(231, 76, 60, 0.8);
+    transform: translateY(-3px);
+    box-shadow: 0 6px 20px rgba(231, 76, 60, 0.4);
+}
+
+.btn-side {
+    background: linear-gradient(135deg, rgba(74, 144, 226, 0.9) 0%, rgba(53, 122, 189, 0.9) 100%);
+    border-color: rgba(74, 144, 226, 0.5);
+    color: #ffffff;
+}
+
+.btn-side:hover {
+    background: linear-gradient(135deg, rgba(53, 122, 189, 1) 0%, rgba(42, 95, 148, 1) 100%);
+    border-color: rgba(74, 144, 226, 0.8);
+}
+
+footer {
+    margin-top: 3rem;
+    opacity: 0.7;
+    font-size: 0.9rem;
+}
+
+/* Modal Styles */
+.modal {
+    display: none;
+    position: fixed;
+    z-index: 1000;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    overflow: auto;
+    background-color: rgba(0, 0, 0, 0.7);
+    backdrop-filter: blur(5px);
+}
+
+.modal.active {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
+
+.modal.modal-discreet {
+    background-color: transparent;
+    backdrop-filter: none;
+}
+
+.modal.modal-discreet .modal-content {
+    max-width: 340px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+    border-color: rgba(74, 144, 226, 0.25);
+}
+
+.modal.modal-discreet .modal-header {
+    padding: 0.9rem 1.1rem;
+}
+
+.modal.modal-discreet .modal-body {
+    padding: 1rem 1.1rem;
+}
+
+.modal.modal-discreet .modal-header h2 {
+    font-size: 1.05rem;
+}
+
+.simulation-debug-log-modal {
+    /* Make the debug log window much wider for long lines */
+    width: 95vw;
+    max-width: 2700px !important;
+}
+
+.sim-debug-log-actions {
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
+    margin-bottom: 0.6rem;
+    flex-wrap: wrap;
+}
+
+.sim-debug-log-text {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-size: 12px;
+    line-height: 1.35;
+    white-space: pre;
+    resize: vertical;
+}
+
+.modal-content {
+    background: linear-gradient(135deg, #1a2f4a 0%, #2c3e50 100%);
+    margin: auto;
+    padding: 0;
+    border: 2px solid rgba(74, 144, 226, 0.3);
+    border-radius: 12px;
+    width: 90%;
+    max-width: 600px;
+    max-height: 90vh;
+    overflow-y: auto;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7);
+    animation: modalSlideIn 0.3s ease;
+}
+
+.modal-large {
+    max-width: 900px;
+}
+
+.modal-small {
+    max-width: 500px;
+}
+
+.modal-medium {
+    max-width: 640px;
+}
+
+.run-type-options {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.run-type-option-btn {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 1rem 1.25rem;
+    text-align: left;
+    width: 100%;
+}
+
+.run-type-join-list {
+    max-height: 280px;
+    overflow-y: auto;
+    border: 1px solid rgba(74, 144, 226, 0.25);
+    border-radius: 8px;
+    background: rgba(26, 47, 74, 0.2);
+}
+
+.run-type-join-item {
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid rgba(74, 144, 226, 0.15);
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.run-type-join-item:last-child {
+    border-bottom: none;
+}
+
+.run-type-join-item:hover {
+    background: rgba(74, 144, 226, 0.15);
+}
+
+.run-type-join-item.selected {
+    background: rgba(34, 197, 94, 0.2);
+    border-color: rgba(34, 197, 94, 0.4);
+}
+
+/* Join session: ATC sector + role picker */
+.join-session-sector-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-height: 220px;
+    overflow-y: auto;
+    border: 1px solid rgba(74, 144, 226, 0.25);
+    border-radius: 8px;
+    padding: 0.5rem;
+    background: rgba(26, 47, 74, 0.2);
+}
+
+.join-session-sector-item {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.5rem 0.65rem;
+    border-radius: 6px;
+    cursor: pointer;
+    border: 1px solid transparent;
+}
+
+.join-session-sector-item:hover {
+    background: rgba(74, 144, 226, 0.12);
+}
+
+.join-session-sector-item.selected {
+    background: rgba(34, 197, 94, 0.15);
+    border-color: rgba(34, 197, 94, 0.45);
+}
+
+.join-session-role-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.join-session-role-btn {
+    min-width: 4.5rem;
+    padding: 0.45rem 0.65rem;
+    border-radius: 6px;
+    border: 1px solid rgba(74, 144, 226, 0.45);
+    background: rgba(44, 62, 80, 0.7);
+    color: #f5f7fa;
+    font-weight: 600;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.join-session-role-btn:hover:not(:disabled) {
+    background: rgba(74, 144, 226, 0.35);
+}
+
+.join-session-role-btn.selected {
+    background: rgba(34, 197, 94, 0.35);
+    border-color: rgba(34, 197, 94, 0.7);
+}
+
+.join-session-role-btn.taken {
+    background: #7f1d1d;
+    border-color: #b91c1c;
+    color: #fecaca;
+    cursor: not-allowed;
+    opacity: 0.95;
+}
+
+.join-session-role-btn:disabled {
+    cursor: not-allowed;
+}
+
+.modal-fullscreen {
+    max-width: 95vw;
+    max-height: 95vh;
+    width: 95vw;
+    height: 95vh;
+    display: flex;
+    flex-direction: column;
+}
+
+/* When simulation is in fullscreen, content fills the entire screen */
+#simulationModal:fullscreen .modal-content,
+#simulationModal:-webkit-full-screen .modal-content {
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    max-height: 100%;
+}
+
+@keyframes modalSlideIn {
+    from {
+        transform: translateY(-50px);
+        opacity: 0;
+    }
+    to {
+        transform: translateY(0);
+        opacity: 1;
+    }
+}
+
+.modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 1.5rem 2rem;
+    border-bottom: 2px solid rgba(74, 144, 226, 0.3);
+    background: rgba(26, 47, 74, 0.5);
+}
+
+.modal-header h2 {
+    margin: 0;
+    font-size: 1.8rem;
+    font-weight: 600;
+    color: #f5f7fa;
+}
+
+.modal-footer {
+    padding: 1.25rem 2rem;
+    border-top: 2px solid rgba(74, 144, 226, 0.3);
+    background: rgba(26, 47, 74, 0.35);
+}
+
+/* Edit Aircraft DB modal footer: compact, centered row */
+#editAircraftDbModal .modal-footer {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 1rem 1.25rem;
+    flex-wrap: nowrap;
+}
+
+#editAircraftDbModal .modal-footer .btn {
+    min-width: 0;
+    padding: 0.55rem 0.9rem;
+    font-size: 0.9rem;
+    line-height: 1.05;
+}
+
+@media (max-width: 520px) {
+    #editAircraftDbModal .modal-footer {
+        flex-wrap: wrap; /* fall back gracefully on very small screens */
+    }
+}
+
+/* Stop Simulation confirm modal footer: small side-by-side buttons */
+#stopSimulationConfirmModal .modal-footer {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 1rem 1.25rem;
+    flex-wrap: nowrap;
+}
+
+#stopSimulationConfirmModal .modal-footer .btn {
+    min-width: 120px;
+    padding: 0.55rem 0.95rem;
+    font-size: 0.9rem;
+    border-radius: 6px;
+    line-height: 1.05;
+}
+
+/* Simulation Settings modal footer: small side-by-side buttons */
+#simulationSettingsModal .modal-footer {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 1rem 1.25rem;
+    flex-wrap: wrap;
+}
+
+#simulationSettingsModal .modal-footer .btn {
+    min-width: 120px;
+    padding: 0.55rem 0.95rem;
+    font-size: 0.9rem;
+    border-radius: 6px;
+    line-height: 1.05;
+}
+
+/* Label editor (modal) */
+
+.sim-label-setup-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+    align-items: end;
+    margin-bottom: 0.6rem;
+}
+
+.sim-label-setup-actions {
+    display: flex;
+    justify-content: center;
+    gap: 0.6rem;
+    margin-bottom: 0.75rem;
+}
+
+.sim-label-setup-actions .btn {
+    padding: 0.55rem 0.95rem;
+    font-size: 0.9rem;
+    line-height: 1.05;
+    min-width: 120px;
+}
+
+.sim-label-grid-wrap {
+    overflow-x: auto;
+    padding-bottom: 0.25rem;
+}
+
+.sim-label-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(160px, 1fr));
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+    min-width: 860px; /* ensure 5 columns are visible with scroll if needed */
+}
+
+.sim-label-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+@media (max-width: 560px) {
+    .sim-label-setup-row {
+        grid-template-columns: 1fr;
+    }
+    .sim-label-grid {
+        grid-template-columns: repeat(5, minmax(140px, 1fr));
+        min-width: 760px;
+    }
+}
+
+.modal-close {
+    background: none;
+    border: none;
+    color: #ffffff;
+    font-size: 2rem;
+    font-weight: bold;
+    cursor: pointer;
+    padding: 0;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    transition: all 0.3s ease;
+}
+
+.modal-close:hover {
+    background: rgba(255, 140, 66, 0.2);
+    color: #ff8c42;
+    transform: rotate(90deg);
+}
+
+.modal-body {
+    padding: 2rem;
+}
+
+.settings-buttons-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.25rem;
+    align-items: start;
+    justify-items: stretch;
+}
+
+.settings-col {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+}
+
+.settings-buttons-grid .btn {
+    width: 100%;
+    min-width: 0;
+    padding: 0.9rem 1.1rem;
+    font-size: 0.9rem;
+}
+
+@media (max-width: 640px) {
+    .settings-buttons-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* Edit Exercise */
+.edit-exercise-container {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+}
+
+.exercise-sidebar {
+    flex: 1 1 50%;
+    width: auto;
+    max-width: 50%;
+    min-width: 340px;
+    background: rgba(26, 47, 74, 0.55);
+    border-right: 2px solid rgba(74, 144, 226, 0.25);
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    overflow: hidden;
+}
+
+.exercise-sidebar-section h3 {
+    margin: 0 0 0.5rem 0;
+    font-size: 1rem;
+    color: #f5f7fa;
+    font-weight: 600;
+}
+
+.exercise-label {
+    display: block;
+    margin: 0.5rem 0 0.25rem 0;
+    font-size: 0.85rem;
+    color: rgba(245, 247, 250, 0.85);
+}
+
+.exercise-sidebar-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.exercise-sidebar-actions .btn {
+    padding: 0.6rem 0.9rem;
+    font-size: 0.9rem;
+}
+
+.exercise-flights-section {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.exercise-flights-container {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding-right: 0.25rem;
+}
+
+.exercise-flight-item {
+    background: rgba(44, 62, 80, 0.55);
+    border: 1px solid rgba(74, 144, 226, 0.25);
+    border-radius: 10px;
+    padding: 0.75rem;
+    cursor: pointer;
+}
+
+.exercise-flight-item:hover {
+    border-color: rgba(74, 144, 226, 0.5);
+    background: rgba(74, 144, 226, 0.12);
+}
+
+.exercise-flight-line {
+    color: #f5f7fa;
+    font-size: 0.9rem;
+    line-height: 1.35;
+    word-break: break-word;
+}
+
+.exercise-flight-actions {
+    display: none;
+    margin-top: 0.6rem;
+    gap: 0.5rem;
+}
+
+.exercise-flight-item.selected .exercise-flight-actions {
+    display: flex;
+}
+
+.exercise-flight-actions .btn {
+    padding: 0.35rem 0.6rem;
+    font-size: 0.8rem;
+}
+
+.exercise-map {
+    flex: 1 1 50%;
+    max-width: 50%;
+    min-width: 0;
+    background: #ffffff;
+}
+
+@media (max-width: 900px) {
+    .edit-exercise-container {
+        flex-direction: column;
+    }
+    .exercise-sidebar,
+    .exercise-map {
+        max-width: 100%;
+        width: 100%;
+    }
+}
+
+.exercise-editor-canvas {
+    width: 100%;
+    height: 100%;
+    position: relative;
+    overflow: hidden;
+    background: #ffffff;
+}
+
+#exerciseEditorCanvasElement {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: default;
+    user-select: none;
+}
+
+.hint-text {
+    color: rgba(245, 247, 250, 0.7);
+    font-size: 0.8rem;
+    margin-top: 0.35rem;
+    display: block;
+}
+
+.sim-presets-list {
+    list-style: none;
+    padding: 0;
+    margin: 0.75rem 0 0;
+    max-height: 280px;
+    overflow-y: auto;
+}
+
+.sim-presets-list li {
+    padding: 0.6rem 0.75rem;
+    margin-bottom: 0.35rem;
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.sim-presets-list li:hover {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.form-row-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+}
+
+.form-row-3 {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 0.75rem;
+}
+
+.exercise-autocomplete-group {
+    position: relative;
+}
+
+/* Selection Step Styles */
+.selection-step {
+    display: flex;
+    flex-direction: column;
+    gap: 2rem;
+}
+
+.step-title {
+    font-size: 1.5rem;
+    font-weight: 600;
+    margin-bottom: 1rem;
+    text-align: center;
+    color: #f5f7fa;
+}
+
+.step-header {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+}
+
+.btn-back {
+    background: rgba(44, 62, 80, 0.8);
+    border: 2px solid rgba(74, 144, 226, 0.4);
+    border-radius: 8px;
+    padding: 0.5rem 1rem;
+    color: #f5f7fa;
+    font-size: 1rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.btn-back:hover {
+    background: rgba(74, 144, 226, 0.3);
+    border-color: rgba(74, 144, 226, 0.6);
+    transform: translateX(-3px);
+    color: #4a90e2;
+}
+
+.step-header .step-title {
+    flex: 1;
+    margin: 0;
+    text-align: left;
+}
+
+/* Sector Selection Grid */
+.sectors-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    gap: 1.5rem;
+    margin-bottom: 2rem;
+}
+
+.sector-card {
+    background: rgba(44, 62, 80, 0.6);
+    border: 2px solid rgba(74, 144, 226, 0.3);
+    border-radius: 10px;
+    padding: 1.5rem;
+    backdrop-filter: blur(10px);
+    cursor: pointer;
+    transition: all 0.3s ease;
+    text-align: left;
+}
+
+.sector-card:hover {
+    background: rgba(74, 144, 226, 0.2);
+    border-color: rgba(74, 144, 226, 0.6);
+    transform: translateY(-3px);
+    box-shadow: 0 8px 24px rgba(74, 144, 226, 0.3);
+}
+
+.sector-card.selected {
+    border-color: #ff8c42;
+    background: rgba(255, 140, 66, 0.15);
+    box-shadow: 0 4px 15px rgba(255, 140, 66, 0.3);
+}
+
+.sector-card-name {
+    font-size: 1.3rem;
+    font-weight: 600;
+    color: #f5f7fa;
+    margin-bottom: 0.5rem;
+}
+
+.sector-card-description {
+    font-size: 0.9rem;
+    opacity: 0.8;
+    line-height: 1.4;
+}
+
+/* Exercises List Styles */
+.exercises-list {
+    max-height: 500px;
+    overflow-y: auto;
+    padding-right: 0.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.exercises-list::-webkit-scrollbar {
+    width: 8px;
+}
+
+.exercises-list::-webkit-scrollbar-track {
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 4px;
+}
+
+.exercises-list::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.3);
+    border-radius: 4px;
+}
+
+.exercises-list::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.5);
+}
+
+.exercise-card {
+    background: rgba(44, 62, 80, 0.6);
+    border: 2px solid rgba(74, 144, 226, 0.3);
+    border-radius: 10px;
+    padding: 1.5rem;
+    backdrop-filter: blur(10px);
+    cursor: pointer;
+    transition: all 0.3s ease;
+}
+
+.exercise-card:hover {
+    background: rgba(74, 144, 226, 0.2);
+    border-color: rgba(74, 144, 226, 0.6);
+    transform: translateX(5px);
+    box-shadow: 0 4px 16px rgba(74, 144, 226, 0.3);
+}
+
+.exercise-card.selected {
+    border-color: #ff8c42;
+    background: rgba(255, 140, 66, 0.15);
+    box-shadow: 0 4px 15px rgba(255, 140, 66, 0.3);
+}
+
+.exercise-card-action {
+    margin-top: 1.5rem;
+    padding-top: 1.5rem;
+    border-top: 2px solid rgba(74, 144, 226, 0.3);
+    display: flex;
+    justify-content: center;
+    animation: slideDown 0.3s ease;
+}
+
+@keyframes slideDown {
+    from {
+        opacity: 0;
+        transform: translateY(-10px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.btn-run-simulation {
+    min-width: 200px;
+    padding: 1rem 2rem;
+    font-size: 1.1rem;
+    border-radius: 8px;
+}
+
+.exercise-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 1rem;
+}
+
+.exercise-card-name {
+    font-size: 1.3rem;
+    font-weight: 600;
+    color: #f5f7fa;
+    flex: 1;
+}
+
+.exercise-card-date {
+    font-size: 0.85rem;
+    opacity: 0.7;
+    white-space: nowrap;
+    margin-left: 1rem;
+}
+
+.exercise-card-details {
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid rgba(74, 144, 226, 0.2);
+}
+
+.exercise-detail-item {
+    display: flex;
+    margin-bottom: 0.75rem;
+    font-size: 0.95rem;
+}
+
+.exercise-detail-label {
+    font-weight: 600;
+    min-width: 120px;
+    opacity: 0.9;
+}
+
+.exercise-detail-value {
+    flex: 1;
+    opacity: 0.8;
+    line-height: 1.5;
+}
+
+
+.empty-state {
+    text-align: center;
+    padding: 3rem 2rem;
+    opacity: 0.7;
+}
+
+.empty-state-icon {
+    font-size: 4rem;
+    margin-bottom: 1rem;
+}
+
+.empty-state-text {
+    font-size: 1.2rem;
+    line-height: 1.6;
+}
+
+.create-exercise-container {
+    display: flex;
+    justify-content: center;
+    margin-top: 1rem;
+}
+
+.create-exercise-container .btn {
+    min-width: 200px;
+    padding: 1.5rem 2rem;
+}
+
+/* Form Styles */
+.form-group {
+    margin-bottom: 1.5rem;
+}
+
+.form-group label {
+    display: block;
+    margin-bottom: 0.5rem;
+    font-weight: 500;
+    font-size: 1rem;
+    color: #f5f7fa;
+}
+
+.form-input,
+.form-textarea,
+.form-select {
+    width: 100%;
+    padding: 0.75rem 1rem;
+    background: rgba(26, 47, 74, 0.6);
+    border: 2px solid rgba(74, 144, 226, 0.3);
+    border-radius: 8px;
+    color: #f5f7fa;
+    font-size: 1rem;
+    font-family: inherit;
+    transition: all 0.3s ease;
+}
+
+/* Ensure dropdown option text is readable (native option list is typically white) */
+select option,
+select optgroup {
+    color: #000000;
+    background: #ffffff;
+}
+
+.form-input::placeholder,
+.form-textarea::placeholder {
+    color: rgba(245, 247, 250, 0.5);
+}
+
+.form-input:focus,
+.form-textarea:focus,
+.form-select:focus {
+    outline: none;
+    border-color: #4a90e2;
+    background: rgba(74, 144, 226, 0.15);
+    box-shadow: 0 0 0 3px rgba(74, 144, 226, 0.2);
+}
+
+.form-textarea {
+    resize: vertical;
+    min-height: 80px;
+}
+
+.aircraft-db-textarea {
+    min-height: 320px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    line-height: 1.35;
+    white-space: pre;
+}
+
+.aircraft-db-editor {
+    margin-top: 1rem;
+    padding: 0.9rem;
+    border-radius: 10px;
+    background: rgba(26, 47, 74, 0.35);
+    border: 1px solid rgba(74, 144, 226, 0.25);
+}
+
+.aircraft-db-editor-header {
+    display: flex;
+    gap: 1rem;
+    align-items: flex-end;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    margin-bottom: 0.75rem;
+}
+
+.aircraft-db-editor-select {
+    min-width: 240px;
+    flex: 1;
+}
+
+.aircraft-db-editor-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    align-items: flex-end;
+}
+
+.aircraft-db-editor-actions {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.aircraft-db-editor-actions .btn {
+    padding: 0.55rem 0.85rem;
+    font-size: 0.9rem;
+    line-height: 1.05;
+}
+
+.aircraft-db-fields-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+
+@media (max-width: 900px) {
+    .aircraft-db-fields-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 560px) {
+    .aircraft-db-fields-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.form-actions {
+    display: flex;
+    gap: 1rem;
+    justify-content: flex-end;
+    margin-top: 2rem;
+}
+
+.form-actions .btn {
+    min-width: 120px;
+    padding: 0.75rem 1.5rem;
+    font-size: 1rem;
+}
+
+/* Delete Exercises Styles */
+.delete-exercises-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    max-height: 500px;
+    overflow-y: auto;
+    padding-right: 0.5rem;
+}
+
+.delete-exercises-list::-webkit-scrollbar {
+    width: 8px;
+}
+
+.delete-exercises-list::-webkit-scrollbar-track {
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 4px;
+}
+
+.delete-exercises-list::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.3);
+    border-radius: 4px;
+}
+
+.delete-exercise-item {
+    background: rgba(44, 62, 80, 0.6);
+    border: 2px solid rgba(231, 76, 60, 0.3);
+    border-radius: 10px;
+    padding: 1.5rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    transition: all 0.3s ease;
+}
+
+.delete-exercise-item:hover {
+    border-color: rgba(231, 76, 60, 0.6);
+    background: rgba(231, 76, 60, 0.1);
+}
+
+.delete-exercise-info {
+    flex: 1;
+}
+
+.delete-exercise-name {
+    font-size: 1.2rem;
+    font-weight: 600;
+    color: #f5f7fa;
+    margin-bottom: 0.5rem;
+}
+
+.delete-exercise-details {
+    font-size: 0.9rem;
+    color: rgba(245, 247, 250, 0.7);
+    display: flex;
+    gap: 1.5rem;
+    flex-wrap: wrap;
+}
+
+.delete-exercise-sector {
+    color: #4a90e2;
+}
+
+.delete-exercise-btn {
+    background: linear-gradient(135deg, #e74c3c 0%, #c0392b 100%);
+    border: 2px solid rgba(231, 76, 60, 0.5);
+    border-radius: 8px;
+    padding: 0.5rem 1.5rem;
+    color: #ffffff;
+    font-size: 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    white-space: nowrap;
+}
+
+.delete-exercise-btn:hover {
+    background: linear-gradient(135deg, #c0392b 0%, #a93226 100%);
+    border-color: rgba(231, 76, 60, 0.8);
+    transform: scale(1.05);
+    box-shadow: 0 4px 12px rgba(231, 76, 60, 0.4);
+}
+
+/* Edit Airspace Styles */
+.edit-sector-container {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.control-strip {
+    background: rgba(26, 47, 74, 0.9);
+    border-top: 2px solid rgba(74, 144, 226, 0.3);
+    border-bottom: 2px solid rgba(74, 144, 226, 0.3);
+    padding: 0.25rem 2rem;
+    flex-shrink: 0;
+}
+
+.top-strip {
+    border-bottom: 2px solid rgba(74, 144, 226, 0.3);
+    flex-shrink: 0;
+}
+
+.bottom-strip {
+    border-top: 2px solid rgba(74, 144, 226, 0.3);
+    flex: 0 0 auto;
+    overflow-y: auto;
+    flex-shrink: 0;
+    max-height: none;
+}
+
+.strip-content {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.bottom-strip .strip-content {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 1rem;
+}
+
+.strip-content .btn {
+    padding: 0.5rem 1rem;
+    font-size: 0.9rem;
+    border-radius: 4px;
+}
+
+.strip-content .form-select {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.9rem;
+    border-radius: 4px;
+    height: auto;
+}
+
+.strip-content h3 {
+    font-size: 0.7rem;
+    margin: 0.25rem 0;
+    margin: 0;
+    color: #4a90e2;
+    min-width: 100px;
+}
+
+.zoom-controls {
+    display: flex;
+    gap: 0.5rem;
+    margin-left: auto;
+}
+
+.btn-zoom {
+    background: rgba(44, 62, 80, 0.8);
+    border: 2px solid rgba(74, 144, 226, 0.4);
+    border-radius: 4px;
+    padding: 0.25rem 0.5rem;
+    color: #f5f7fa;
+    font-size: 0.9rem;
+    font-weight: bold;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    min-width: 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.btn-zoom:hover {
+    background: rgba(74, 144, 226, 0.3);
+    border-color: rgba(74, 144, 226, 0.6);
+    transform: scale(1.1);
+}
+
+#visualizationCanvas {
+    cursor: grab;
+    user-select: none;
+}
+
+#visualizationCanvas:active {
+    cursor: grabbing;
+}
+
+.visualization-canvas {
+    height: 60vh;
+    flex-shrink: 0;
+    background: #ffffff;
+    position: relative;
+    overflow: hidden;
+    border: 1px solid #cccccc;
+}
+
+/* Simulation Styles */
+.simulation-container {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+}
+
+.simulation-control-strip {
+    background: rgba(26, 47, 74, 0.9);
+    border-bottom: 2px solid rgba(74, 144, 226, 0.3);
+    padding: 0.75rem 2rem;
+    flex-shrink: 0;
+}
+
+.simulation-strip-content {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 1rem;
+}
+
+.simulation-strip-content h2 {
+    margin: 0;
+    font-size: 1.5rem;
+    font-weight: 600;
+    color: #f5f7fa;
+}
+
+.simulation-clock {
+    justify-self: center;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-size: 1.15rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: #f5f7fa;
+    padding: 0.25rem 0.6rem;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.simulation-clock.sim-clock-flash-red {
+    color: #ff3b30;
+    border-color: rgba(255, 59, 48, 0.65);
+    background: rgba(255, 59, 48, 0.10);
+    box-shadow: 0 0 0 3px rgba(255, 59, 48, 0.12);
+}
+
+.simulation-clock-wrap {
+    justify-self: center;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.sim-fullscreen-btn {
+    width: 52px;
+    height: 38px;
+    padding: 0;
+    border-radius: 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.85rem;
+    font-weight: 700;
+}
+
+.sim-tts-toggle {
+    width: 58px;
+    height: 38px;
+    padding: 0;
+    border-radius: 8px;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    font-weight: 800;
+    line-height: 1;
+}
+
+.sim-tts-title {
+    font-size: 0.75rem;
+    letter-spacing: 0.06em;
+    font-weight: 900;
+}
+
+.sim-tts-value {
+    font-size: 0.9rem;
+    font-weight: 900;
+}
+
+.sim-tts-toggle.sim-tts-disabled {
+    opacity: 0.5;
+    pointer-events: none;
+}
+
+.sim-tts-toggle.sim-tts-on {
+    background: rgba(34, 197, 94, 0.22) !important;
+    border-color: rgba(34, 197, 94, 0.65) !important;
+    box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.16) inset;
+}
+
+.simulation-speed-status {
+    font-size: 0.9rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: rgba(245, 247, 250, 0.85);
+    white-space: nowrap;
+    opacity: 0.95;
+}
+
+.simulation-controls {
+    display: flex;
+    gap: 0.5rem;
+    justify-self: end;
+}
+
+.simulation-controls .btn {
+    padding: 0.5rem 1rem;
+    font-size: 0.9rem;
+    border-radius: 4px;
+}
+
+.simulation-controls .sim-round-btn {
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+}
+
+.sim-spv-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0 0.25rem;
+}
+
+.simulation-controls .sim-mode-btn {
+    height: 38px;
+    padding: 0 10px;
+    border-radius: 10px;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    min-width: 92px;
+}
+
+.sim-mode-btn-title {
+    font-size: 0.7rem;
+    letter-spacing: 0.06em;
+    font-weight: 800;
+}
+
+.sim-mode-btn-value {
+    font-size: 0.85rem;
+    font-weight: 800;
+    white-space: nowrap;
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sim-mode-options {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+
+.sim-mode-option {
+    border: 1px solid rgba(74, 144, 226, 0.25);
+    border-radius: 10px;
+    padding: 0.7rem 0.8rem;
+    background: rgba(26, 47, 74, 0.25);
+    cursor: pointer;
+}
+
+.sim-mode-option:hover {
+    border-color: rgba(74, 144, 226, 0.55);
+}
+
+.sim-mode-option.active {
+    border-color: rgba(34, 197, 94, 0.7);
+    box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.15) inset;
+}
+
+.sim-mode-option-title {
+    font-weight: 900;
+    color: rgba(245, 247, 250, 0.95);
+    margin-bottom: 0.35rem;
+}
+
+.sim-mode-option-desc {
+    font-size: 0.88rem;
+    color: rgba(245, 247, 250, 0.78);
+    line-height: 1.3;
+}
+
+.sim-alv-picker {
+    position: absolute;
+    z-index: 50;
+    min-width: 78px;
+    border: 1px solid rgba(74, 144, 226, 0.25);
+    border-radius: 10px;
+    background: rgba(14, 24, 38, 0.95);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+    user-select: none;
+}
+
+.sim-alv-picker-header {
+    padding: 8px 8px;
+    border-bottom: 1px solid rgba(74, 144, 226, 0.22);
+    font-weight: 900;
+    letter-spacing: 0.06em;
+    font-size: 0.85rem;
+    color: rgba(245, 247, 250, 0.92);
+    text-align: center;
+}
+
+.sim-alv-picker-list {
+    max-height: calc(7 * 26px);
+    overflow-y: auto;
+    padding: 6px 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-weight: 800;
+}
+
+.sim-alv-item {
+    height: 26px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(245, 247, 250, 0.9);
+    cursor: pointer;
+}
+
+.sim-alv-item:hover {
+    background: rgba(74, 144, 226, 0.18);
+}
+
+.sim-alv-item.current {
+    background: rgba(34, 197, 94, 0.18);
+    border: 1px solid rgba(34, 197, 94, 0.35);
+}
+
+.sim-dct-picker {
+    min-width: 150px;
+    max-width: 240px;
+}
+
+.sim-dct-picker .sim-alv-picker-list {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    font-weight: 800;
+}
+
+.sim-dct-picker .sim-alv-item {
+    justify-content: flex-start;
+    padding: 0 10px;
+    white-space: nowrap;
+}
+
+.sim-dct-picker .sim-alv-subitem {
+    justify-content: flex-start;
+    padding: 0 10px 0 22px;
+    height: 22px;
+    font-weight: 700;
+    color: rgba(245, 247, 250, 0.78);
+    cursor: default;
+}
+
+.sim-dct-picker .sim-alv-subitem:hover {
+    background: transparent;
+}
+
+.turn-radius-editor {
+    margin: 0.85rem 0 0.9rem;
+    padding: 0.85rem 0.9rem;
+    border-radius: 12px;
+    border: 1px solid rgba(74, 144, 226, 0.25);
+    background: rgba(26, 47, 74, 0.18);
+}
+
+.turn-radius-editor-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+}
+
+.turn-radius-editor-title {
+    font-weight: 900;
+    color: rgba(245, 247, 250, 0.92);
+    letter-spacing: 0.02em;
+}
+
+.turn-radius-editor-actions {
+    display: inline-flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.turn-radius-editor-grid {
+    display: grid;
+    grid-template-columns: 1.2fr 0.7fr 0.7fr 0.8fr 0.8fr;
+    gap: 0.6rem 0.75rem;
+    align-items: center;
+}
+
+.turn-radius-row-label {
+    font-weight: 800;
+    color: rgba(245, 247, 250, 0.88);
+    font-size: 0.92rem;
+}
+
+.turn-radius-col-header {
+    font-weight: 900;
+    color: rgba(245, 247, 250, 0.75);
+    font-size: 0.8rem;
+    letter-spacing: 0.06em;
+}
+
+.turn-radius-row-input {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.turn-radius-row-input input[type="number"] {
+    width: 100%;
+    max-width: 110px;
+}
+
+.turn-radius-unit {
+    font-weight: 800;
+    color: rgba(245, 247, 250, 0.7);
+    font-size: 0.85rem;
+    white-space: nowrap;
+}
+
+.airports-add-form {
+    padding: 0.75rem 0.85rem;
+    border-radius: 12px;
+    border: 1px solid rgba(74, 144, 226, 0.25);
+    background: rgba(26, 47, 74, 0.18);
+    margin-bottom: 0.85rem;
+}
+
+.airports-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+}
+
+.airport-item {
+    border: 1px solid rgba(74, 144, 226, 0.22);
+    border-radius: 12px;
+    background: rgba(14, 24, 38, 0.35);
+    overflow: hidden;
+}
+
+.airport-item-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.65rem 0.8rem;
+    cursor: pointer;
+    user-select: none;
+}
+
+.airport-item-title {
+    font-weight: 900;
+    color: rgba(245, 247, 250, 0.92);
+}
+
+.airport-item-subtitle {
+    font-weight: 800;
+    color: rgba(245, 247, 250, 0.7);
+    font-size: 0.9rem;
+}
+
+.airport-item-body {
+    padding: 0.75rem 0.8rem 0.85rem;
+    border-top: 1px solid rgba(74, 144, 226, 0.18);
+    display: none;
+}
+
+.airport-item.expanded .airport-item-body {
+    display: block;
+}
+
+.airport-fields-grid {
+    display: grid;
+    grid-template-columns: 1fr 2fr 1fr 1.6fr;
+    gap: 0.65rem 0.85rem;
+    align-items: end;
+    margin-bottom: 0.75rem;
+}
+
+.runways-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    margin: 0.4rem 0 0.5rem;
+}
+
+.runways-title {
+    font-weight: 900;
+    color: rgba(245, 247, 250, 0.86);
+}
+
+.runway-item {
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 10px;
+    padding: 0.6rem 0.7rem;
+    margin-top: 0.5rem;
+    background: rgba(0, 0, 0, 0.18);
+}
+
+.runway-grid {
+    display: grid;
+    grid-template-columns: 0.8fr 1.2fr 0.8fr 1.2fr;
+    gap: 0.5rem 0.65rem;
+    align-items: end;
+}
+
+.runway-ends-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.65rem 0.85rem;
+}
+
+.approaches-header {
+    margin-top: 0.6rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+}
+
+.approaches-title {
+    font-weight: 800;
+    color: rgba(245, 247, 250, 0.85);
+    font-size: 0.9rem;
+}
+
+.approaches-list {
+    margin-top: 0.45rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.approach-item {
+    border: 1px solid rgba(74, 144, 226, 0.18);
+    border-radius: 10px;
+    padding: 0.5rem 0.6rem;
+    background: rgba(14, 24, 38, 0.22);
+}
+
+.approach-name {
+    font-weight: 900;
+    color: rgba(245, 247, 250, 0.9);
+    margin-bottom: 0.2rem;
+}
+
+.approach-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.6rem;
+}
+
+.approach-meta {
+    font-size: 0.78rem;
+    color: rgba(245, 247, 250, 0.72);
+    margin-top: -0.05rem;
+}
+
+.approach-actions {
+    display: flex;
+    gap: 0.4rem;
+    align-items: center;
+    flex-wrap: nowrap;
+}
+
+/* Compact buttons for inline approach actions */
+.approach-actions .btn,
+.approaches-header .btn {
+    min-width: 0;
+    padding: 0.38rem 0.6rem;
+    font-size: 0.82rem;
+    border-radius: 6px;
+    line-height: 1.05;
+    flex-direction: row;
+    gap: 0.35rem;
+}
+
+.approach-seq {
+    color: rgba(245, 247, 250, 0.72);
+    font-size: 0.85rem;
+    line-height: 1.2;
+    word-break: break-word;
+}
+
+.sim-probing-row {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+}
+
+.sim-probing-colors {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.sim-probing-color {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.85rem;
+    color: rgba(245, 247, 250, 0.85);
+    white-space: nowrap;
+}
+
+.sim-probing-color input[type="color"] {
+    width: 34px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid rgba(74, 144, 226, 0.25);
+    border-radius: 8px;
+    background: transparent;
+}
+
+/* Flight Status (FST) colors modal */
+.sim-fst-colors-list {
+    margin-top: 0.5rem;
+}
+
+.sim-fst-color-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.55rem;
+    padding-bottom: 0.55rem;
+    border-bottom: 1px solid rgba(74, 144, 226, 0.15);
+}
+
+.sim-fst-color-row:last-child {
+    border-bottom: none;
+    margin-bottom: 0;
+    padding-bottom: 0;
+}
+
+.sim-fst-color-label {
+    font-size: 0.9rem;
+    color: rgba(245, 247, 250, 0.92);
+    flex: 1 1 160px;
+}
+
+.sim-fst-color-pickers {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+#flightStatusColorsModal .modal-footer {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 1rem 1.25rem;
+    flex-wrap: wrap;
+}
+
+#flightStatusColorsModal .modal-footer .btn {
+    min-width: 120px;
+    padding: 0.55rem 0.95rem;
+    font-size: 0.9rem;
+    border-radius: 6px;
+    line-height: 1.05;
+}
+
+.simulation-controls .sim-spv-step {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border-radius: 8px;
+    font-size: 1.1rem;
+    font-weight: 800;
+    line-height: 1;
+}
+
+.simulation-controls .sim-spv-toggle {
+    width: 58px;
+    height: 38px;
+    padding: 0;
+    border-radius: 8px;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    font-weight: 800;
+    line-height: 1;
+}
+
+.sim-spv-title {
+    font-size: 0.75rem;
+    letter-spacing: 0.06em;
+}
+
+.sim-spv-value {
+    font-size: 0.95rem;
+}
+
+.simulation-paused-overlay {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 4rem;
+    font-weight: 800;
+    color: rgba(0, 0, 0, 0.65);
+    text-shadow: 0 2px 10px rgba(255, 255, 255, 0.45);
+    pointer-events: none;
+    user-select: none;
+    z-index: 5;
+}
+
+/* Simulation Colors Modal */
+.sim-colors-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.sim-colors-section h3 {
+    margin: 0 0 0.5rem 0;
+    font-size: 1rem;
+    color: #f5f7fa;
+    font-weight: 600;
+}
+
+.sim-color-row {
+    display: grid;
+    grid-template-columns: 120px 1fr auto;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0.5rem 0;
+}
+
+.sim-color-row label {
+    color: rgba(245, 247, 250, 0.9);
+    font-size: 0.9rem;
+}
+
+.sim-color-row input[type="color"] {
+    width: 48px;
+    height: 32px;
+    border: 1px solid rgba(74, 144, 226, 0.35);
+    background: transparent;
+    border-radius: 6px;
+    padding: 0;
+}
+
+.sim-color-row input[type="range"] {
+    width: 100%;
+}
+
+.sim-slider-value {
+    color: rgba(245, 247, 250, 0.85);
+    font-size: 0.85rem;
+    min-width: 48px;
+    text-align: right;
+}
+
+.sim-toggle-row {
+    grid-template-columns: 120px auto;
+}
+
+.sim-route-select-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: 0.5rem;
+}
+
+.sim-route-select-row #simSelectRoutesBtn {
+    padding: 0.35rem 0.6rem;
+    font-size: 0.8rem;
+    border-radius: 6px;
+    line-height: 1.1;
+}
+
+.sim-route-selected {
+    color: rgba(245, 247, 250, 0.8);
+    font-size: 0.85rem;
+    text-align: right;
+    flex: 1;
+}
+
+.sim-routes-panel {
+    margin-top: 0.75rem;
+    padding: 0.75rem;
+    background: rgba(44, 62, 80, 0.55);
+    border: 1px solid rgba(74, 144, 226, 0.25);
+    border-radius: 8px;
+}
+
+.sim-routes-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    color: rgba(245, 247, 250, 0.9);
+    font-size: 0.9rem;
+    margin-bottom: 0.5rem;
+}
+
+.sim-routes-panel-actions {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.sim-routes-panel-actions #simRoutesSelectAllBtn,
+.sim-routes-panel-actions #simRoutesSelectNoneBtn {
+    padding: 0.25rem 0.5rem;
+    font-size: 0.75rem;
+    border-radius: 6px;
+    line-height: 1.1;
+}
+
+.sim-routes-checkbox-list {
+    max-height: 240px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding-right: 0.25rem;
+}
+
+.sim-route-checkbox {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: rgba(245, 247, 250, 0.9);
+    font-size: 0.9rem;
+    user-select: none;
+}
+
+.sim-route-checkbox input[type="checkbox"] {
+    transform: translateY(1px);
+}
+
+.simulation-canvas {
+    flex: 1;
+    background: #ffffff;
+    position: relative;
+    overflow: hidden;
+    min-height: 0;
+    border: 1px solid #cccccc;
+}
+
+#simulationCanvasElement {
+    display: block;
+    cursor: default;
+    user-select: none;
+    margin: 0 auto;
+}
+
+.simulation-canvas {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#sectorCanvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+.waypoints-list,
+.routes-list,
+.boundaries-list {
+    flex: 1;
+    min-width: 250px;
+    display: flex;
+    flex-direction: column;
+}
+
+.waypoints-list h3,
+.routes-list h3,
+.boundaries-list h3 {
+    font-size: 1rem;
+    margin-bottom: 0.75rem;
+    color: #f5f7fa;
+    font-weight: 600;
+}
+
+#waypointsContainer,
+#routesContainer,
+#boundariesContainer {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    flex: 1;
+    min-height: 0;
+}
+
+.waypoint-search,
+.route-search,
+.boundary-search {
+    width: 100%;
+    padding: 0.5rem;
+    margin-bottom: 0.5rem;
+    background: rgba(26, 47, 74, 0.6);
+    border: 1px solid rgba(74, 144, 226, 0.3);
+    border-radius: 4px;
+    color: #f5f7fa;
+    font-size: 0.85rem;
+}
+
+.waypoint-search:focus,
+.route-search:focus,
+.boundary-search:focus {
+    outline: none;
+    border-color: #4a90e2;
+    background: rgba(74, 144, 226, 0.15);
+}
+
+.waypoint-search::placeholder,
+.route-search::placeholder,
+.boundary-search::placeholder {
+    color: rgba(245, 247, 250, 0.5);
+}
+
+.waypoint-input-group {
+    position: relative;
+    margin-bottom: 0.75rem;
+}
+
+.route-waypoint-input {
+    width: 100%;
+}
+
+.autocomplete-suggestions {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    background: rgba(26, 47, 74, 0.95);
+    border: 1px solid rgba(74, 144, 226, 0.3);
+    border-radius: 4px;
+    max-height: 200px;
+    overflow-y: auto;
+    z-index: 1000;
+    margin-top: 2px;
+}
+
+.autocomplete-suggestion {
+    padding: 0.5rem 1rem;
+    cursor: pointer;
+    color: #f5f7fa;
+    font-size: 0.9rem;
+    border-bottom: 1px solid rgba(74, 144, 226, 0.1);
+}
+
+.autocomplete-suggestion:hover,
+.autocomplete-suggestion.selected {
+    background: rgba(74, 144, 226, 0.3);
+}
+
+.autocomplete-suggestion:last-child {
+    border-bottom: none;
+}
+
+.scroll-to-section {
+    background: rgba(26, 47, 74, 0.9);
+    border-top: 2px solid rgba(74, 144, 226, 0.3);
+    border-bottom: 2px solid rgba(74, 144, 226, 0.3);
+    padding: 1rem 2rem;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    flex-shrink: 0;
+}
+
+.scroll-to-section span {
+    color: #4a90e2;
+    font-size: 1.2rem;
+    font-weight: 600;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    display: block;
+}
+
+.scroll-to-section:hover {
+    background: rgba(74, 144, 226, 0.2);
+    border-color: rgba(74, 144, 226, 0.6);
+}
+
+.scroll-to-section:active {
+    background: rgba(74, 144, 226, 0.3);
+}
+
+.waypoint-item,
+.route-item,
+.boundary-item {
+    background: rgba(44, 62, 80, 0.6);
+    border: 1px solid rgba(74, 144, 226, 0.3);
+    border-radius: 6px;
+    padding: 0.5rem;
+    font-size: 0.85rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.waypoint-actions,
+.route-actions,
+.boundary-actions {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.edit-waypoint-btn,
+.edit-route-btn,
+.edit-boundary-btn {
+    background: rgba(74, 144, 226, 0.3);
+    border: 1px solid rgba(74, 144, 226, 0.5);
+    border-radius: 4px;
+    padding: 0.25rem 0.5rem;
+    color: #4a90e2;
+    font-size: 0.75rem;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.edit-waypoint-btn:hover,
+.edit-route-btn:hover,
+.edit-boundary-btn:hover {
+    background: rgba(74, 144, 226, 0.5);
+    border-color: rgba(74, 144, 226, 0.8);
+}
+
+.waypoint-item {
+    color: #f5f7fa;
+}
+
+.route-item {
+    color: #00bcd4;
+}
+
+.boundary-item {
+    color: #0000ff;
+}
+
+.waypoint-info,
+.route-info,
+.boundary-info {
+    flex: 1;
+}
+
+.waypoint-name,
+.route-name {
+    font-weight: 600;
+    margin-right: 0.5rem;
+}
+
+.waypoint-coords {
+    font-size: 0.8rem;
+    opacity: 0.7;
+}
+
+.route-waypoints {
+    font-size: 0.8rem;
+    opacity: 0.8;
+}
+
+.delete-waypoint-btn,
+.delete-route-btn,
+.delete-boundary-btn {
+    background: rgba(231, 76, 60, 0.3);
+    border: 1px solid rgba(231, 76, 60, 0.5);
+    border-radius: 4px;
+    padding: 0.25rem 0.5rem;
+    color: #e74c3c;
+    font-size: 0.75rem;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.delete-waypoint-btn:hover,
+.delete-route-btn:hover,
+.delete-boundary-btn:hover {
+    background: rgba(231, 76, 60, 0.5);
+    border-color: rgba(231, 76, 60, 0.8);
+}
+
+.error-message {
+    color: #ff8c42;
+    font-size: 0.9rem;
+    margin-top: 0.5rem;
+    display: block;
+}
+
+
+/* Responsive design */
+@media (max-width: 768px) {
+    header h1 {
+        font-size: 2rem;
+    }
+
+    .subtitle {
+        font-size: 1rem;
+    }
+
+    .button-row {
+        flex-direction: column;
+        gap: 2rem;
+    }
+
+    .btn-round {
+        min-width: 180px;
+        padding: 2rem 1.5rem;
+        border-radius: 8px;
+    }
+
+    .btn-side {
+        min-width: 180px;
+    }
+
+    .modal-content {
+        width: 95%;
+        max-height: 95vh;
+    }
+
+    .sectors-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .exercises-list {
+        max-height: 400px;
+    }
+
+    .step-header {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.5rem;
+    }
+
+    .step-header .step-title {
+        text-align: left;
+        width: 100%;
+    }
+
+    .exercise-card-header {
+        flex-direction: column;
+        gap: 0.5rem;
+    }
+
+    .exercise-card-date {
+        margin-left: 0;
+    }
+}

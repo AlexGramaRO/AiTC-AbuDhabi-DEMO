@@ -1,0 +1,14 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+*.sqlite3
+*.db
+
+# Local dev environment
+.env
+.env.*
+venv/
+
+# Cursor / editor
+.cursor/
+.vscode/

@@ -1,0 +1,201 @@
+[
+  {
+    "id": "1773260509382",
+    "name": "QCAA_settings",
+    "createdAt": "1773260509382",
+    "settings": {
+      "simulationSettings": {
+        "radarUpdateSeconds": 6,
+        "historyDots": 7,
+        "spvEnabled": true,
+        "spvMinutes": 1,
+        "ttsEnabled": true,
+        "trajectoryDisplayMode": "turn_radius",
+        "zoomSensitivity": 2,
+        "labelMoveButton": "middle",
+        "headingSelectIncrement": 5,
+        "minLocApproachDistNm": 5,
+        "probingLevelMode": "same_route",
+        "probingHighlightColor": "#c7621a",
+        "probingDimColor": "#737373",
+        "labelSetupId": "lbl_1771181720174_4e8ddc0db8b47",
+        "labelLayout": [
+          [
+            {
+              "field": "CALLSIGN",
+              "freeText": ""
+            },
+            {
+              "field": "RWY",
+              "freeText": ""
+            },
+            {
+              "field": "EXIT_WAYPOINT",
+              "freeText": ""
+            },
+            {
+              "field": "AIRCRAFT_TYPE",
+              "freeText": ""
+            },
+            {
+              "field": "",
+              "freeText": ""
+            }
+          ],
+          [
+            {
+              "field": "MODE_C_ALT",
+              "freeText": ""
+            },
+            {
+              "field": "GS",
+              "freeText": ""
+            },
+            {
+              "field": "HDG_DCT",
+              "freeText": ""
+            },
+            {
+              "field": "DESTINATION",
+              "freeText": ""
+            },
+            {
+              "field": "",
+              "freeText": ""
+            }
+          ],
+          [
+            {
+              "field": "ALV",
+              "freeText": ""
+            },
+            {
+              "field": "MODE_S_ALT",
+              "freeText": ""
+            },
+            {
+              "field": "IAS",
+              "freeText": ""
+            },
+            {
+              "field": "ROC",
+              "freeText": ""
+            },
+            {
+              "field": "EXIT_LEVEL",
+              "freeText": ""
+            }
+          ],
+          [
+            {
+              "field": "FREE_TEXT",
+              "freeText": ""
+            },
+            {
+              "field": "",
+              "freeText": ""
+            },
+            {
+              "field": "",
+              "freeText": ""
+            },
+            {
+              "field": "",
+              "freeText": ""
+            },
+            {
+              "field": "",
+              "freeText": ""
+            }
+          ],
+          [
+            {
+              "field": "",
+              "freeText": ""
+            },
+            {
+              "field": "",
+              "freeText": ""
+            },
+            {
+              "field": "",
+              "freeText": ""
+            },
+            {
+              "field": "",
+              "freeText": ""
+            },
+            {
+              "field": "",
+              "freeText": ""
+            }
+          ]
+        ]
+      },
+      "simulationMap": {
+        "waypointNames": {
+          "enabled": true,
+          "size": 10
+        },
+        "waypointTriangles": {
+          "enabled": true,
+          "size": 4
+        },
+        "labelSize": 19,
+        "routes": {
+          "enabled": true,
+          "selectedKeys": null
+        },
+        "boundaries": {
+          "enabled": true
+        },
+        "latLonLines": {
+          "enabled": false
+        },
+        "centerWaypoint": {
+          "enabled": false
+        },
+        "airports": {
+          "enabled": true,
+          "selectedIcaos": null
+        },
+        "runways": {
+          "enabled": true,
+          "selectedKeys": null
+        }
+      },
+      "simulationStyle": {
+        "waypoints": {
+          "color": "#757575",
+          "alpha": 0.52
+        },
+        "routes": {
+          "color": "#d3e7c5",
+          "alpha": 0.33,
+          "width": 1
+        },
+        "boundaries": {
+          "color": "#0000ff",
+          "alpha": 0.72,
+          "width": 1
+        },
+        "background": {
+          "color": "#080808"
+        },
+        "labels": {
+          "textColor": "#27aa2f",
+          "backgroundColor": "#454545"
+        },
+        "modeS": {
+          "color": "#9ca3af"
+        },
+        "aircraft": {
+          "targetColor": "#04951c"
+        },
+        "trajectory": {
+          "color": "#a6bb07"
+        }
+      }
+    }
+  }
+]
