@@ -2685,8 +2685,8 @@ const SIM_OPERATION_MODES = [
     }
 ];
 /** Hosted (multiplayer) sessions are always DL; host has full control. Single-user can pick any mode. */
-/** Host PUT /state and joiner GET poll interval (ms). */
-const MULTIPLAYER_STATE_SYNC_INTERVAL_MS = 50;
+/** Host PUT /state and joiner GET poll interval (ms). Keep ≥250–500 on small hosts (Railway): 50ms overloads CPU/SQLite with large JSON. */
+const MULTIPLAYER_STATE_SYNC_INTERVAL_MS = 500;
 const HOST_SESSION_ALLOWED_MODE_IDS = ['DL'];
 let simulationOperationModeId = 'DL';
 let simulationSessionId = null;       // set when hosting; used to push state and delete on stop
@@ -3349,6 +3349,7 @@ let simulationJoinPpVerticalPushIntervalId = null;
 let simulationJoinPpAwaitingFullState = false;
 let simulationJoinSlotHeartbeatIntervalId = null;
 let joinAssignModalPollIntervalId = null;
+let joinAssignSessionLoadTimerId = null;
 const JOIN_ASSIGN_EXCLUSIVE_ROLES = ['EXE', 'PLN', 'INSTR', 'EVAL'];
 const JOIN_ASSIGN_ALL_ROLES = ['EXE', 'PLN', 'INSTR', 'EVAL', 'OBS', 'PP'];
 /** No server slot / claim needed (unlimited); join directly so stale servers can't reject PP with "Invalid role". */
@@ -3831,6 +3832,10 @@ function stopJoinAssignModalPolling() {
         clearInterval(joinAssignModalPollIntervalId);
         joinAssignModalPollIntervalId = null;
     }
+    if (joinAssignSessionLoadTimerId) {
+        clearTimeout(joinAssignSessionLoadTimerId);
+        joinAssignSessionLoadTimerId = null;
+    }
 }
 
 function fetchJoinSlotsTaken(sessionId) {
@@ -3932,35 +3937,58 @@ function openJoinSessionAssignModal(sessionId) {
     if (content) content.style.display = 'none';
     stopJoinAssignModalPolling();
     openModal('joinSessionAssignModal');
-    fetch('/api/sessions/' + encodeURIComponent(sessionId)).then(r => {
-        if (!r.ok) throw new Error(r.statusText);
-        return r.json();
-    }).then(data => {
-        const state = data.state;
-        if (!state || !state.simulationData) {
-            throw new Error('Session has no simulation data yet');
-        }
-        const sector = state.simulationData.sector;
-        joinAssignOptions = getJoinAtcSectorPickerOptions(sector);
-        return fetchJoinSlotsTaken(sessionId);
-    }).then(taken => {
-        joinAssignTakenSlots = taken;
-        if (joinAssignOptions.length && !joinAssignSelectedAtcId) {
-            joinAssignSelectedAtcId = joinAssignOptions[0].atcSectorId;
-        }
-        renderJoinSessionAssignModalUi();
-        joinAssignModalPollIntervalId = setInterval(() => {
-            if (!document.getElementById('joinSessionAssignModal')?.classList.contains('active')) return;
-            if (joinAssignPendingSessionId !== sessionId) return;
-            fetchJoinSlotsTaken(sessionId).then(t => {
-                joinAssignTakenSlots = t;
+
+    let waitAttempts = 0;
+    const maxWaitAttempts = 90;
+
+    const loadWhenReady = () => {
+        fetch('/api/sessions/' + encodeURIComponent(sessionId))
+            .then(r => r.json().then(data => ({ ok: r.ok, status: r.status, data })))
+            .then(({ ok, status, data }) => {
+                if (joinAssignPendingSessionId !== sessionId) return;
+                const state = data && data.state;
+                const hasSim = state && state.simulationData;
+                if (!ok || !hasSim) {
+                    const errLower = (data && data.error) ? String(data.error).toLowerCase() : '';
+                    if (status === 404 && errLower.includes('not found')) {
+                        throw new Error(data.error || 'Session not found');
+                    }
+                    const waitingHost = status === 404 && errLower.includes('no state');
+                    if (waitingHost && waitAttempts < maxWaitAttempts) {
+                        waitAttempts++;
+                        if (loading) loading.textContent = 'Waiting for host simulation to start…';
+                        joinAssignSessionLoadTimerId = setTimeout(loadWhenReady, 1000);
+                        return;
+                    }
+                    throw new Error((data && data.error) || 'Session has no simulation data yet');
+                }
+                const sector = state.simulationData.sector;
+                joinAssignOptions = getJoinAtcSectorPickerOptions(sector);
+                return fetchJoinSlotsTaken(sessionId);
+            })
+            .then(taken => {
+                if (joinAssignPendingSessionId !== sessionId) return;
+                joinAssignTakenSlots = taken;
+                if (joinAssignOptions.length && !joinAssignSelectedAtcId) {
+                    joinAssignSelectedAtcId = joinAssignOptions[0].atcSectorId;
+                }
                 renderJoinSessionAssignModalUi();
+                joinAssignModalPollIntervalId = setInterval(() => {
+                    if (!document.getElementById('joinSessionAssignModal')?.classList.contains('active')) return;
+                    if (joinAssignPendingSessionId !== sessionId) return;
+                    fetchJoinSlotsTaken(sessionId).then(t => {
+                        joinAssignTakenSlots = t;
+                        renderJoinSessionAssignModalUi();
+                    });
+                }, 2000);
+            })
+            .catch(err => {
+                alert('Could not open join dialog: ' + (err.message || 'Unknown error'));
+                closeModal('joinSessionAssignModal');
             });
-        }, 2000);
-    }).catch(err => {
-        alert('Could not open join dialog: ' + (err.message || 'Unknown error'));
-        closeModal('joinSessionAssignModal');
-    });
+    };
+
+    loadWhenReady();
 }
 
 /** Avoid r.json() rejection on HTML/empty error pages (shows real status to user). */

@@ -284,18 +284,17 @@ def api_save_sim_settings_preset():
 
 @app.route('/api/sessions', methods=['GET'])
 def api_list_sessions():
-    """List active sessions (for Join)."""
+    """List active sessions (for Join). Includes sessions before first /state PUT so the list is not empty during host startup."""
     _join_slots_prune_stale_global()
     out = []
     for sid, s in list(_sessions.items()):
-        if not s.get('state'):
-            continue
         out.append({
             'id': sid,
             'name': s.get('name', ''),
             'mode': s.get('mode', 'DL'),
             'exerciseName': s.get('exerciseName', ''),
             'sectorName': s.get('sectorName', ''),
+            'hasState': bool(s.get('state')),
         })
     return jsonify({'sessions': out})
 
