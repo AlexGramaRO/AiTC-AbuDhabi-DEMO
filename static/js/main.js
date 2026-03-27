@@ -1532,16 +1532,14 @@ function appendJoinerTrailSampleFromHostDisplay(ac) {
     while (ac._joinerTrailSamples.length > 20) ac._joinerTrailSamples.shift();
 }
 
-/** Joiner clock: only values from host state (display + internal sim second use host time). */
+/** Joiners: clock is only host `simulationSimTimeMs` from session state — never mirror into local simulationSimTimeMs. */
 function syncJoinerClockFromHostState(state) {
     if (!simulationJoinedSessionId || !state) return;
     if (state.simulationRate != null && isFinite(Number(state.simulationRate))) {
         simulationRate = Number(state.simulationRate);
     }
     if (state.simulationSimTimeMs == null || !isFinite(Number(state.simulationSimTimeMs))) return;
-    const hostMs = Number(state.simulationSimTimeMs);
-    joinerHostDisplaySimTimeMs = hostMs;
-    simulationSimTimeMs = Math.max(0, hostMs);
+    joinerHostDisplaySimTimeMs = Math.max(0, Number(state.simulationSimTimeMs));
 }
 
 /** Last known host radar frame per aircraft — used when a poll omits _display* so we never fall back to local route math. */
@@ -1610,9 +1608,7 @@ function getAircraftPositionAtRadarUpdate(ac, simSec, radarSec) {
         const lon = (ac._displayLon != null && isFinite(ac._displayLon)) ? ac._displayLon : ac._joinerHeldDisplayLon;
         if (lat != null && isFinite(lat) && lon != null && isFinite(lon)) {
             const spawnJ = parseInt(ac.spawnTimeSec, 10) || 0;
-            const hostSec = (joinerHostDisplaySimTimeMs != null)
-                ? Math.floor(Math.max(0, joinerHostDisplaySimTimeMs) / 1000)
-                : simSec;
+            const hostSec = Math.floor(getEffectiveSimulationSimTimeMs() / 1000);
             if (!Number.isFinite(hostSec) || hostSec < spawnJ) return null;
             const next = ac._displayNext || ac._joinerHeldDisplayNext || null;
             const gsUse = (ac._displayGs != null && isFinite(ac._displayGs))
@@ -2646,7 +2642,7 @@ let simulationSimTimeMs = 0;
 let simulationLastRealTickMs = 0;
 let simulationRate = 1; // 1,2,4,8,16 or -2,-4,-8,-16
 let simulationLastDrawnSecond = null;
-/** Joiners: sim time (ms) last received from host — used for clock display and sim-second logic; updated only in syncJoinerClockFromHostState. */
+/** Joiners: authoritative host session clock (ms), from state only — updated only in syncJoinerClockFromHostState. */
 let joinerHostDisplaySimTimeMs = null;
 // STCA state computed in same tick as aircraft position update, so projections stay in sync with display
 let stcaStateCache = { simSec: null, conflictIds: new Set(), firstBreachPairs: [] };
@@ -2978,7 +2974,7 @@ function applySimulationDlHeadingCommandFromDeg(ac, headingDeg, opts = {}) {
     ac.selectedApproachName = null;
     ac.approachActive = null;
 
-    const simTimeSec = Math.max(0, simulationSimTimeMs) / 1000;
+    const simTimeSec = getEffectiveSimulationSimTimeMs() / 1000;
     const delaySec = immediate ? 0 : (5 + Math.random() * 5);
     ac.headingTurnTargetDeg = heading0to359(ac.selectedHeadingDeg);
     ac.headingTurnStartSimSec = simTimeSec + delaySec;
@@ -3059,7 +3055,7 @@ function applyHostAlvLevelCommandFromPp(ac, targetFl, opts = {}) {
     ac.rocTargetFpm = 0;
     ac.rocRampStartSimSec = null;
     ac.rocRampDurationSec = null;
-    const simTimeSec = Math.max(0, simulationSimTimeMs) / 1000;
+    const simTimeSec = getEffectiveSimulationSimTimeMs() / 1000;
     ac.pendingModeSTargetFl = next;
     ac.pendingModeSAtSimSec = simTimeSec + (3 + Math.random() * 2);
     if (!suppressTts) {
@@ -3095,7 +3091,7 @@ function applySimulationSpeedSelectionToAircraft(ac, speedType, rawValue, opts =
     const iasNow = (ktasNow != null) ? kiasFromKtas(ktasNow, altFeetSpeed) : null;
     const machNow = (ktasNow != null) ? machFromKtas(ktasNow, altFeetSpeed) : null;
 
-    const simTimeSec = Math.max(0, simulationSimTimeMs) / 1000;
+    const simTimeSec = getEffectiveSimulationSimTimeMs() / 1000;
     let targetKtas;
     let nextVal;
     if (st === 'MACH') {
@@ -4074,11 +4070,19 @@ function formatHHMMSS(totalSeconds) {
     return `${hh}:${mm}:${ss}`;
 }
 
-function getSimulationClockSeconds() {
-    if (simulationJoinedSessionId && joinerHostDisplaySimTimeMs != null) {
-        return Math.floor(Math.max(0, joinerHostDisplaySimTimeMs) / 1000);
+/** Current simulation time (ms): host/solo use local `simulationSimTimeMs`; joiners use only host state (`joinerHostDisplaySimTimeMs`). */
+function getEffectiveSimulationSimTimeMs() {
+    if (simulationJoinedSessionId) {
+        if (joinerHostDisplaySimTimeMs != null && isFinite(Number(joinerHostDisplaySimTimeMs))) {
+            return Math.max(0, Number(joinerHostDisplaySimTimeMs));
+        }
+        return 0;
     }
-    return Math.floor(Math.max(0, simulationSimTimeMs) / 1000);
+    return Math.max(0, simulationSimTimeMs);
+}
+
+function getSimulationClockSeconds() {
+    return Math.floor(getEffectiveSimulationSimTimeMs() / 1000);
 }
 
 function updateSimulationSpeedStatusUI() {
@@ -4092,11 +4096,7 @@ function updateSimulationSpeedStatusUI() {
 function updateSimulationClockUI() {
     const el = document.getElementById('simulationClock');
     if (!el) return;
-    if (simulationJoinedSessionId && joinerHostDisplaySimTimeMs != null) {
-        el.textContent = formatHHMMSS(Math.floor(Math.max(0, joinerHostDisplaySimTimeMs) / 1000));
-    } else {
-        el.textContent = formatHHMMSS(getSimulationClockSeconds());
-    }
+    el.textContent = formatHHMMSS(getSimulationClockSeconds());
 }
 
 function updateSimulationClockFlashUI() {
@@ -4122,7 +4122,7 @@ function simulationClockTick() {
             simulationSimTimeMs += dt * simulationRate;
             if (simulationSimTimeMs < 0) simulationSimTimeMs = 0;
         }
-        // Joined clients: simulationSimTimeMs updated only from host polls (syncJoinerClockFromHostState).
+        // Joiners: local simulationSimTimeMs is unused for time; clock is host-only via joinerHostDisplaySimTimeMs + getEffectiveSimulationSimTimeMs().
     }
     updateSimulationClockUI();
     updateSimulationClockFlashUI();
@@ -5942,7 +5942,7 @@ function getLabelLayoutSegmentsForAircraft(ac, state, opts = {}) {
 function updateSimulationAircraftAltitudes(dtSimSec) {
     if (!window.simulationData || !Array.isArray(window.simulationData.aircraft)) return;
     if (shouldSkipJoinerVerticalSpeedIntegration()) return;
-    const simTimeSec = Math.max(0, simulationSimTimeMs) / 1000;
+    const simTimeSec = getEffectiveSimulationSimTimeMs() / 1000;
 
     window.simulationData.aircraft.forEach(ac => {
         if (!ac) return;
@@ -6164,7 +6164,7 @@ function updateSimulationAircraftAltitudes(dtSimSec) {
 function updateSimulationAircraftSpeeds(dtSimSec) {
     if (!window.simulationData || !Array.isArray(window.simulationData.aircraft)) return;
     if (shouldSkipJoinerVerticalSpeedIntegration()) return;
-    const simTimeSec = Math.max(0, simulationSimTimeMs) / 1000;
+    const simTimeSec = getEffectiveSimulationSimTimeMs() / 1000;
 
     window.simulationData.aircraft.forEach(ac => {
         if (!ac) return;
@@ -6221,7 +6221,7 @@ function updateSimulationAircraftHeadings(dtSimSec) {
     if (!window.simulationData || !Array.isArray(window.simulationData.aircraft)) return;
     // Joiners: host advances routes/heading/DCT in pushed state — local integration fights polled physics (jitter).
     if (simulationJoinedSessionId) return;
-    const simTimeSec = Math.max(0, simulationSimTimeMs) / 1000;
+    const simTimeSec = getEffectiveSimulationSimTimeMs() / 1000;
     const simSec = getSimulationClockSeconds();
 
     const wrap360 = (deg) => {
@@ -6836,7 +6836,7 @@ function issueSimulationDirectTo(ac, wpIdx, opts = {}) {
     // Update trajectory now: skip any waypoints before the selected one.
     ac.routeProgressIdx = Math.max(0, idx - 1);
 
-    const simTimeSec = Math.max(0, simulationSimTimeMs) / 1000;
+    const simTimeSec = getEffectiveSimulationSimTimeMs() / 1000;
     const exePpLateralDisplayOnly = !silent && isSimulationExeWithPpAircraftRestrictions();
     const delaySec = (silent || immediate || exePpLateralDisplayOnly) ? 0 : (5 + Math.random() * 5); // 5–10s (manual), immediate (silent/immediate)
 
@@ -7393,7 +7393,7 @@ function openSimulationDctPicker(aircraftId, clientX, clientY) {
                                         ac.selectedHeadingDeg = null;
                                         ac.directToWpIdx = 1; // points[0] is hidden current-pos, points[1] is INTC
                                         ac.directToWpName = 'INTC';
-                                        const simTimeSec = Math.max(0, simulationSimTimeMs) / 1000;
+                                        const simTimeSec = getEffectiveSimulationSimTimeMs() / 1000;
                                         ac.headingTurnStartSimSec = simTimeSec; // immediate
                                         if (ac.headingTurnRateDps == null || !isFinite(ac.headingTurnRateDps) || ac.headingTurnRateDps <= 0) {
                                             ac.headingTurnRateDps = pickTurnRateDpsForAircraft(ac);
@@ -7632,7 +7632,7 @@ function openSimulationAlvPicker(aircraftId, clientX, clientY) {
             ac.rocRampDurationSec = null;
 
             // Schedule Mode-S update in 3-5 seconds (simulation time)
-            const simTimeSec = Math.max(0, simulationSimTimeMs) / 1000;
+            const simTimeSec = getEffectiveSimulationSimTimeMs() / 1000;
             ac.pendingModeSTargetFl = next;
             ac.pendingModeSAtSimSec = simTimeSec + (3 + Math.random() * 2);
 
@@ -9072,7 +9072,7 @@ function setupSimulationCanvasInteractions() {
                             if (simulationOperationModeId === 'DL' && isJoinerPpClient()) {
                                 ppJoinerPostLateralCommand(ac.id, { type: 'HDG', headingDeg: Math.round(brg), immediate: true });
                             } else if (simulationOperationModeId === 'DL' && !isSimulationExeWithPpAircraftRestrictions()) {
-                                const simTimeSec = Math.max(0, simulationSimTimeMs) / 1000;
+                                const simTimeSec = getEffectiveSimulationSimTimeMs() / 1000;
                                 const delaySec = 5 + Math.random() * 5; // 5–10s
                                 ac.headingTurnTargetDeg = heading0to359(ac.selectedHeadingDeg);
                                 ac.headingTurnStartSimSec = simTimeSec + delaySec;
@@ -11685,7 +11685,7 @@ function drawSimulationCanvas() {
                         if (proc && proc.type === 'LOC_PROC' && Array.isArray(proc.points) && proc.points.length) {
                             const PASS_NM = 1.5;
                             const PASS_RUNWAY_NM = 0.15; // arm runway snap when within 0.15 NM
-                            const simTimeSec = Math.max(0, simulationSimTimeMs) / 1000;
+                            const simTimeSec = getEffectiveSimulationSimTimeMs() / 1000;
 
                             const curIdx = Math.max(0, parseInt(proc.idx, 10) || 0);
                             let didStartRunwayRollout = false;
