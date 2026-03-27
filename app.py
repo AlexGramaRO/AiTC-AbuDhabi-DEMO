@@ -19,6 +19,10 @@ app = Flask(__name__)
 # In-memory active simulation sessions (hosted). Key: session_id, Value: session dict with state.
 _sessions = {}
 
+# If the host stops sending PUT /state (crash, lost network), drop the session after this idle time.
+# Host tab close also triggers DELETE from the client (keepalive); this is a backup.
+HOST_SESSION_IDLE_TTL_SEC = 120.0
+
 # PP vertical merge disabled (speed/ALV/Mode-S come from host state + pp-lateral commands).
 _pp_vertical_by_session = {}
 _pp_vertical_lock = threading.RLock()
@@ -123,6 +127,34 @@ def _join_slots_prune_stale_global():
         _join_slots_run(work)
     except Exception:
         pass
+
+
+def _remove_session_and_cleanup(session_id):
+    """Remove hosted session from memory and SQLite join rows. Idempotent."""
+
+    def work(conn):
+        conn.execute('DELETE FROM session_join_slots WHERE session_id = ?', (session_id,))
+        conn.execute('DELETE FROM session_pp_presence WHERE session_id = ?', (session_id,))
+        conn.commit()
+
+    try:
+        _join_slots_run(work)
+    except Exception:
+        pass
+    if session_id in _sessions:
+        del _sessions[session_id]
+    with _pp_vertical_lock:
+        _pp_vertical_by_session.pop(session_id, None)
+        _pp_lateral_by_session.pop(session_id, None)
+
+
+def _prune_stale_host_sessions():
+    """Drop sessions whose host has not refreshed activity within HOST_SESSION_IDLE_TTL_SEC."""
+    now = time.time()
+    for sid, s in list(_sessions.items()):
+        last = float(s.get('lastHostActivityAt') or s.get('createdAt') or 0)
+        if now - last > HOST_SESSION_IDLE_TTL_SEC:
+            _remove_session_and_cleanup(sid)
 
 
 def _ensure_data_dir():
@@ -285,6 +317,7 @@ def api_save_sim_settings_preset():
 @app.route('/api/sessions', methods=['GET'])
 def api_list_sessions():
     """List active sessions (for Join). Includes sessions before first /state PUT so the list is not empty during host startup."""
+    _prune_stale_host_sessions()
     _join_slots_prune_stale_global()
     out = []
     for sid, s in list(_sessions.items()):
@@ -323,6 +356,7 @@ def api_create_session():
             if (s.get('name') or '').strip().lower() == name.lower():
                 return jsonify({'ok': False, 'error': 'Session name already in use'}), 409
         session_id = str(uuid.uuid4())
+        now = time.time()
         # Hosted sessions are always DL (host full control); client cannot override.
         _sessions[session_id] = {
             'id': session_id,
@@ -332,7 +366,8 @@ def api_create_session():
             'sectorId': body.get('sectorId'),
             'exerciseName': body.get('exerciseName', ''),
             'sectorName': body.get('sectorName', ''),
-            'createdAt': time.time(),
+            'createdAt': now,
+            'lastHostActivityAt': now,
             'state': None,
         }
         return jsonify({'ok': True, 'sessionId': session_id, 'name': name, 'mode': _sessions[session_id]['mode']})
@@ -688,6 +723,7 @@ def api_update_session_state(session_id):
     try:
         body = request.get_json(force=True, silent=True) or {}
         s['state'] = body
+        s['lastHostActivityAt'] = time.time()
         return jsonify({'ok': True})
     except Exception as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
@@ -696,6 +732,7 @@ def api_update_session_state(session_id):
 @app.route('/api/sessions/<session_id>', methods=['GET'])
 def api_get_session(session_id):
     """Get session metadata and current state (for Join)."""
+    _prune_stale_host_sessions()
     s = _sessions.get(session_id)
     if not s:
         return jsonify({'error': 'Session not found'}), 404
@@ -717,21 +754,8 @@ def api_get_session(session_id):
 
 @app.route('/api/sessions/<session_id>', methods=['DELETE'])
 def api_delete_session(session_id):
-    """Remove session (e.g. when host stops simulation)."""
-    def work(conn):
-        conn.execute('DELETE FROM session_join_slots WHERE session_id = ?', (session_id,))
-        conn.execute('DELETE FROM session_pp_presence WHERE session_id = ?', (session_id,))
-        conn.commit()
-
-    try:
-        _join_slots_run(work)
-    except Exception:
-        pass
-    if session_id in _sessions:
-        del _sessions[session_id]
-    with _pp_vertical_lock:
-        _pp_vertical_by_session.pop(session_id, None)
-        _pp_lateral_by_session.pop(session_id, None)
+    """Remove session (e.g. when host stops simulation or closes the tab)."""
+    _remove_session_and_cleanup(session_id)
     return jsonify({'ok': True})
 
 

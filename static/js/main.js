@@ -4288,6 +4288,28 @@ function stopSimulation() {
     try { setSimulationPaused(false); } catch (e) {}
 }
 
+/**
+ * Host closed tab/window without Stop Simulation: DELETE session so Join list does not keep it forever.
+ * fetch(..., { keepalive: true }) is designed to complete during page unload (unlike plain fetch).
+ */
+function sendHostSessionDeleteKeepalive() {
+    const sid = simulationSessionId;
+    if (!sid) return;
+    try {
+        fetch('/api/sessions/' + encodeURIComponent(sid), { method: 'DELETE', keepalive: true }).catch(() => {});
+    } catch (e) {}
+}
+
+function installHostSessionAbandonHandlers() {
+    window.addEventListener('pagehide', (ev) => {
+        if (ev.persisted) return;
+        sendHostSessionDeleteKeepalive();
+    });
+    window.addEventListener('beforeunload', () => {
+        sendHostSessionDeleteKeepalive();
+    });
+}
+
 // Simulation style controls (colors/transparency/thickness) - simulation only
 const SIM_STYLE_STORAGE_KEY = 'atc_simulation_style_v1';
 const SIM_STYLE_DEFAULTS = {
@@ -15149,6 +15171,7 @@ function renderSectorAirportsList() {
 }
 
 document.addEventListener('DOMContentLoaded', async function() {
+    installHostSessionAbandonHandlers();
     // Load shared data from server (available to all computers)
     await Promise.all([
         loadSectorsFromServer(),
