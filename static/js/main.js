@@ -4310,6 +4310,22 @@ function installHostSessionAbandonHandlers() {
     });
 }
 
+/** Host only: pause when this tab is hidden (avoids timer throttling while backgrounded; joiners get pause via PUT state). */
+function installHostAutoPauseWhenTabHidden() {
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'hidden') return;
+        if (!simulationSessionId || simulationJoinedSessionId) return;
+        const modal = document.getElementById('simulationModal');
+        if (!modal || !modal.classList.contains('active')) return;
+        if (!window.simulationData) return;
+        if (simulationIsPaused) return;
+        try {
+            if (simulationRate !== 1) setSimulationRate(1);
+            setSimulationPaused(true);
+        } catch (e) {}
+    });
+}
+
 // Simulation style controls (colors/transparency/thickness) - simulation only
 const SIM_STYLE_STORAGE_KEY = 'atc_simulation_style_v1';
 const SIM_STYLE_DEFAULTS = {
@@ -15172,6 +15188,7 @@ function renderSectorAirportsList() {
 
 document.addEventListener('DOMContentLoaded', async function() {
     installHostSessionAbandonHandlers();
+    installHostAutoPauseWhenTabHidden();
     // Load shared data from server (available to all computers)
     await Promise.all([
         loadSectorsFromServer(),
