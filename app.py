@@ -12,9 +12,12 @@ import threading
 import time
 import uuid
 
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, send_from_directory
 
 app = Flask(__name__)
+
+# User manual (static HTML + CSS under /Manual)
+_MANUAL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'Manual')
 
 # In-memory active simulation sessions (hosted). Key: session_id, Value: session dict with state.
 _sessions = {}
@@ -182,6 +185,19 @@ def _write_json(path, data):
 def index():
     """Main index page with navigation buttons"""
     return render_template('index.html')
+
+
+@app.route('/manual')
+@app.route('/manual/')
+def manual_index():
+    """AiTC user manual (HTML + CSS)."""
+    return send_from_directory(_MANUAL_DIR, 'index.html')
+
+
+@app.route('/manual/<path:filename>')
+def manual_static(filename):
+    """CSS and other assets for the manual."""
+    return send_from_directory(_MANUAL_DIR, filename)
 
 
 @app.route('/health')
