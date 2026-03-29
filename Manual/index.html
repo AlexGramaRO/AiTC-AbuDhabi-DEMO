@@ -162,7 +162,7 @@
 
       <section id="mouse-labels">
         <h2>10. Mouse &amp; label interactions</h2>
-        <p>Behaviour depends on <strong>SIM Settings → Label Move</strong>: which button drags the whole label (<code>left</code>, <code>middle</code>, or <code>right</code>). Other buttons stay free for the actions below.</p>
+        <p>This manual describes interactions using the <strong><code>QCAA_settings</code></strong> sim-settings preset (<code>data/sim_settings_presets.json</code>), where <strong>Label Move = Middle click</strong> — use the <strong>middle</strong> button to drag labels; <strong>left</strong> is used for pan, pickers, map actions, and <strong>right</strong> for measure / DCT / speed cycling as below. If you load a different preset, switch the column “Button” according to your <strong>Label Move</strong> setting.</p>
 
         <h3>10.1 Summary table</h3>
         <div class="manual-table-wrap">
@@ -193,29 +193,85 @@
       </section>
 
       <section id="label-fields">
-        <h2>11. Label fields &amp; pickers</h2>
-        <h3>11.1 Visual reference (default layout)</h3>
-        <div class="figure">
-          <div class="figure-title">Figure — Label block (schematic)</div>
-          <svg class="mock-label-svg" viewBox="0 0 280 140" xmlns="http://www.w3.org/2000/svg">
-            <rect x="8" y="8" width="264" height="124" rx="6" fill="#111827" stroke="#4b5563" stroke-width="2"/>
-            <line x1="20" y1="28" x2="260" y2="28" stroke="#6b7280" stroke-width="1"/>
-            <text x="20" y="22" fill="#fbbf24" font-size="11" font-family="monospace">CALLSIGN123</text>
-            <text x="120" y="22" fill="#93c5fd" font-size="10" font-family="monospace">RWY</text>
-            <text x="180" y="22" fill="#a7f3d0" font-size="10" font-family="monospace">EXIT</text>
-            <text x="20" y="48" fill="#fca5a5" font-size="11" font-family="monospace">ALV 350</text>
-            <text x="20" y="68" fill="#e5e7eb" font-size="11" font-family="monospace">GS 450</text>
-            <text x="20" y="92" fill="#9ca3af" font-size="9" font-family="sans-serif">HDG / DCT …</text>
-            <circle cx="248" cy="22" r="6" fill="#374151" stroke="#9ca3af"/>
-          </svg>
-          <p style="font-size:0.85rem;color:var(--muted);margin:0.5rem 0 0;">Colours vary with <strong>COLORS</strong> and flight-status settings. The small circle represents an optional <strong>free-text</strong> icon when configured.</p>
+        <h2>11. Label fields &amp; pickers (<code>QCAA_settings</code>)</h2>
+        <p>Label layout in this chapter follows the shared preset named <strong>QCAA_settings</strong> (see <code>data/sim_settings_presets.json</code>). Load it from <strong>SIM Settings → Load preset</strong> (or ensure your saved settings match). Styling in the figure uses the preset’s green-on-grey label colours as a guide.</p>
+
+        <h3>11.1 Preset options tied to QCAA label</h3>
+        <ul>
+          <li><strong>Label Move:</strong> Middle click (drag entire label with middle button).</li>
+          <li><strong>Heading select increment:</strong> 5° (when committing heading from HDG/DCT).</li>
+          <li><strong>Probing level:</strong> Same route (XLV probing highlights aircraft on the same route).</li>
+          <li><strong>TTS:</strong> Enabled in preset (strip shows TTS when loaded).</li>
+          <li><strong>Trajectory display:</strong> Turn radius (display style).</li>
+        </ul>
+
+        <h3>11.2 <code>QCAA_settings</code> grid (5×5)</h3>
+        <div class="manual-table-wrap">
+          <table class="manual-table">
+            <thead><tr><th>Row</th><th>Columns (fields)</th></tr></thead>
+            <tbody>
+              <tr><td>1</td><td><code>CALLSIGN</code> · <code>RWY</code> · <code>EXIT_WAYPOINT</code> · <code>AIRCRAFT_TYPE</code> · (empty)</td></tr>
+              <tr><td>2</td><td><code>MODE_C_ALT</code> · <code>GS</code> · <code>HDG_DCT</code> · <code>DESTINATION</code> · (empty)</td></tr>
+              <tr><td>3</td><td><code>ALV</code> · <code>MODE_S_ALT</code> · <code>IAS</code> · <code>ROC</code> · <code>EXIT_LEVEL</code> (XLV)</td></tr>
+              <tr><td>4</td><td><code>FREE_TEXT</code> · (empty ×4)</td></tr>
+              <tr><td>5</td><td>(empty ×5)</td></tr>
+            </tbody>
+          </table>
         </div>
 
-        <h3>11.2 Editable label layout</h3>
-        <p><strong>SIM Settings → Edit Label</strong> opens the label editor (password may be required). The grid is <strong>5 rows × 5 columns</strong> of field tokens (e.g. CALLSIGN, RWY, ALV, GS, Mode-S fields, free text).</p>
+        <h3>11.3 Field reference &amp; typical access (QCAA)</h3>
+        <div class="manual-table-wrap">
+          <table class="manual-table">
+            <thead><tr><th>Field</th><th>Role</th><th>Typical access</th></tr></thead>
+            <tbody>
+              <tr><td><code>CALLSIGN</code></td><td>Flight ID</td><td>Middle-click area can interact with trajectory/callsign behaviour; drag label with <strong>middle</strong> on label chrome.</td></tr>
+              <tr><td><code>RWY</code></td><td>Runway</td><td>Left-click opens runway picker where implemented.</td></tr>
+              <tr><td><code>EXIT_WAYPOINT</code></td><td>Exit point</td><td>Display / editing per sim rules.</td></tr>
+              <tr><td><code>AIRCRAFT_TYPE</code></td><td>Type code</td><td>Display.</td></tr>
+              <tr><td><code>MODE_C_ALT</code></td><td>Mode C altitude</td><td>Display (radar altitude).</td></tr>
+              <tr><td><code>GS</code></td><td>Ground speed</td><td>Display.</td></tr>
+              <tr><td><code>HDG_DCT</code></td><td>Heading / direct-to</td><td><strong>Middle-click</strong> starts heading select → <strong>left</strong> on map commits, <strong>right</strong> cancels. <strong>Right-click</strong> on DCT starts DCT path mode (then left adds points).</td></tr>
+              <tr><td><code>DESTINATION</code></td><td>Dest.</td><td>Display.</td></tr>
+              <tr><td><code>ALV</code></td><td>Assigned level</td><td><strong>Left-click</strong> opens ALV picker (scroll list).</td></tr>
+              <tr><td><code>MODE_S_ALT</code></td><td>Mode S altitude</td><td>Display.</td></tr>
+              <tr><td><code>IAS</code></td><td>Speed readout</td><td><strong>Left</strong> opens IAS/MACH picker; <strong>right-click</strong> cycles readout mode where applicable.</td></tr>
+              <tr><td><code>ROC</code></td><td>Rate of climb/descent</td><td>Display.</td></tr>
+              <tr><td><code>EXIT_LEVEL</code> (XLV)</td><td>Exit FL / probing</td><td><strong>Left</strong> opens XLV picker; with probing mode, <strong>middle hold</strong> on XLV value for hold-to-probe highlighting.</td></tr>
+              <tr><td><code>FREE_TEXT</code></td><td>Custom line</td><td><strong>Left-click</strong> free-text icon opens the short text modal (if icon shown).</td></tr>
+            </tbody>
+          </table>
+        </div>
 
-        <h3>11.3 Floating pickers</h3>
-        <p>Pickers (ALV, XLV, IAS/MACH speed, DCT waypoint list, runway) appear as list overlays near the cursor — scroll inside lists where content overflows.</p>
+        <h3>11.4 Visual reference (QCAA-style)</h3>
+        <div class="figure">
+          <div class="figure-title">Figure — Label block (QCAA_settings layout, schematic)</div>
+          <svg class="mock-label-svg" viewBox="0 0 300 168" xmlns="http://www.w3.org/2000/svg">
+            <rect x="6" y="6" width="288" height="156" rx="6" fill="#454545" stroke="#27aa2f" stroke-width="2"/>
+            <text x="14" y="22" fill="#27aa2f" font-size="9" font-family="system-ui,sans-serif">QCAA_settings label</text>
+            <text x="14" y="40" fill="#27aa2f" font-size="10" font-family="monospace">CALLSIGN</text>
+            <text x="88" y="40" fill="#27aa2f" font-size="10" font-family="monospace">RWY</text>
+            <text x="128" y="40" fill="#27aa2f" font-size="9" font-family="monospace">EXIT_WP</text>
+            <text x="200" y="40" fill="#27aa2f" font-size="9" font-family="monospace">TYPE</text>
+            <text x="14" y="58" fill="#9ca3af" font-size="9" font-family="monospace">MODE_C</text>
+            <text x="72" y="58" fill="#27aa2f" font-size="10" font-family="monospace">GS</text>
+            <text x="110" y="58" fill="#a7f3d0" font-size="9" font-family="monospace">HDG/DCT</text>
+            <text x="190" y="58" fill="#27aa2f" font-size="9" font-family="monospace">DEST</text>
+            <text x="14" y="78" fill="#fca5a5" font-size="10" font-family="monospace">ALV</text>
+            <text x="56" y="78" fill="#9ca3af" font-size="9" font-family="monospace">MODE_S</text>
+            <text x="120" y="78" fill="#fde047" font-size="10" font-family="monospace">IAS</text>
+            <text x="168" y="78" fill="#9ca3af" font-size="9" font-family="monospace">ROC</text>
+            <text x="210" y="78" fill="#93c5fd" font-size="9" font-family="monospace">XLV</text>
+            <text x="14" y="100" fill="#27aa2f" font-size="9" font-family="monospace">FREE_TEXT …</text>
+            <text x="14" y="148" fill="#737373" font-size="8" font-family="sans-serif">Drag label: middle · Pan map: left drag · Zoom: wheel</text>
+          </svg>
+          <p style="font-size:0.85rem;color:var(--muted);margin:0.5rem 0 0;">Colours approximate the <code>QCAA_settings</code> <code>simulationStyle.labels</code> / aircraft colours. Actual rendering uses live data and <strong>COLORS</strong> overrides.</p>
+        </div>
+
+        <h3>11.5 Editable layout</h3>
+        <p><strong>SIM Settings → Edit Label</strong> (password may be required) edits the same kind of 5×5 grid. To match QCAA exactly, load the <strong>QCAA_settings</strong> preset or copy its <code>labelLayout</code> from the JSON file.</p>
+
+        <h3>11.6 Floating pickers</h3>
+        <p>ALV, XLV, IAS/MACH, DCT waypoint list, and runway pickers open as list overlays — <strong>scroll</strong> inside the list when there are many options.</p>
       </section>
 
       <section id="sim-settings">
@@ -232,7 +288,7 @@
           <li><strong>Probing level (XLV)</strong> — Off / On / same route / same crossing routes + highlight colours.</li>
           <li><strong>STCA</strong> — Type (on-track / trajectory / both), separation NM, lookahead, optional trigger dots.</li>
           <li><strong>TTS</strong> — Toggle in strip; actual enable also in settings flow.</li>
-          <li><strong>Presets</strong> — Load/save full sim settings + map + style via server presets.</li>
+          <li><strong>Presets</strong> — Load/save full sim settings + map + style via server presets. The bundled <strong>QCAA_settings</strong> preset defines the Qatar-style label grid, middle-button label move, TTS on, turn-radius trajectory display, and probing colours documented in §11.</li>
         </ul>
       </section>
 
