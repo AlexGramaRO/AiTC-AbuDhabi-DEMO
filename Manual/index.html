@@ -17,17 +17,15 @@
         <li><a href="#settings">3. Settings hub</a></li>
         <li><a href="#sectors-exercises">4. Airspace &amp; exercises</a></li>
         <li><a href="#aircraft-db">5. Aircraft database</a></li>
-        <li><a href="#run-workflow">6. Run workflow</a></li>
+        <li><a href="#run-workflow">6. Starting a simulation</a></li>
         <li><a href="#multiplayer">7. Multiplayer (host / join)</a></li>
         <li><a href="#sim-strip">8. Simulation control strip</a></li>
-        <li><a href="#sim-canvas">9. Radar canvas &amp; map</a></li>
+        <li><a href="#sim-canvas">9. Radar &amp; map</a></li>
         <li><a href="#mouse-labels">10. Mouse &amp; label interactions</a></li>
-        <li><a href="#label-fields">11. Label fields &amp; pickers</a></li>
-        <li><a href="#sim-settings">12. SIM Settings</a></li>
+        <li><a href="#label-fields">11. Label layout &amp; fields</a></li>
+        <li><a href="#sim-settings">12. SIM Settings options</a></li>
         <li><a href="#modes">13. Operation modes</a></li>
-        <li><a href="#workflows">14. Workflows</a></li>
-        <li><a href="#code-map">15. Application structure (code)</a></li>
-        <li><a href="#api">16. Server API summary</a></li>
+        <li><a href="#tips">14. Tips</a></li>
       </ul>
     </nav>
 
@@ -36,10 +34,8 @@
 
       <section id="overview">
         <h2>1. Overview</h2>
-        <p><strong>AiTC</strong> is a browser-based air traffic control training simulator. You prepare <strong>sectors</strong> (waypoints, routes, boundaries) and <strong>exercises</strong> (traffic scenarios), then run a <strong>simulation</strong> with a radar-style display, aircraft labels, and DL-mode commands.</p>
-        <div class="callout ok">
-          <strong>Stack:</strong> Python <code>Flask</code> serves pages and JSON APIs; the UI is HTML/CSS and a large <code>static/js/main.js</code> client. Simulation state for hosted games is pushed to the server for joiners.
-        </div>
+        <p><strong>AiTC</strong> is a browser-based air traffic control training simulator. You prepare <strong>sectors</strong> (waypoints, routes, boundaries) and <strong>exercises</strong> (traffic scenarios), then run a <strong>simulation</strong> with a radar-style display, aircraft labels, and data-link style commands.</p>
+        <p>This manual describes what you see on screen, which buttons to use, and how settings behave. The built-in <strong>default settings</strong> are assumed unless you have changed them (for example in SIM Settings or by loading a saved preset).</p>
       </section>
 
       <section id="start-screen">
@@ -53,10 +49,9 @@
           </div>
         </div>
         <ul>
-          <li><strong>Start Simulation</strong> — Opens exercise selection, then the <strong>Run type</strong> modal (Host / Join / Single user).</li>
-          <li><strong>Settings</strong> — Opens a password gate, then the Settings modal for airspace/exercise/aircraft tools.</li>
+          <li><strong>Start Simulation</strong> — Opens exercise selection, then the <strong>Run type</strong> choice (Host / Join / Single user).</li>
+          <li><strong>Settings</strong> — Opens a password gate, then the Settings modal for airspace, exercise, and aircraft tools.</li>
         </ul>
-        <p class="fn-ref">Related: <code>openModal</code>, <code>closeModal</code>, exercise list rendering in <code>main.js</code>.</p>
       </section>
 
       <section id="settings">
@@ -67,43 +62,43 @@
           <li><strong>Create / Edit / Delete Exercise</strong> — Links an exercise to a sector and defines traffic.</li>
           <li><strong>Edit Aircraft database</strong> — Overrides performance data; optional <strong>Turn Radius</strong> editor.</li>
         </ul>
-        <p>Data is stored via REST APIs under <code>/api/sectors</code>, <code>/api/exercises</code>, <code>/api/aircraft-db-overrides</code>, <code>/api/turn-rate-bands</code>, and shared presets under <code>/api/sim-settings-presets</code>.</p>
+        <p>Your changes are saved in the application and are available the next time you open Settings or start a run.</p>
       </section>
 
       <section id="sectors-exercises">
         <h2>4. Airspace &amp; exercises</h2>
         <h3>4.1 Sector editor</h3>
-        <p>Waypoints use lat/lon; a <strong>CENTRE</strong> / <strong>CENTER</strong> waypoint anchors the radar. Routes connect waypoints; boundaries define sectors.</p>
+        <p>Waypoints use latitude and longitude; a <strong>CENTRE</strong> / <strong>CENTER</strong> waypoint anchors the radar. Routes connect waypoints; boundaries define sectors.</p>
         <h3>4.2 Exercise editor</h3>
-        <p>Defines which sector and which flights/aircraft spawn. <strong>RUN Simulation</strong> on a card starts the run flow.</p>
+        <p>Defines which sector and which flights or aircraft appear. <strong>RUN Simulation</strong> on a card starts the run flow.</p>
         <h3>4.3 ATC sectors, airports, runways, approaches</h3>
-        <p>Additional modals let you define ATC sector polygons (vertical limits), airport ARP, runways, and approaches — used by simulation logic (e.g. approaches, runway alignment).</p>
+        <p>Additional screens let you define ATC sector polygons (vertical limits), airport reference points, runways, and approaches — used by the simulation for approaches and runway alignment.</p>
       </section>
 
       <section id="aircraft-db">
         <h2>5. Aircraft database</h2>
-        <p>Default performance comes from the built-in database; <strong>overrides</strong> are lines per aircraft type. <strong>Turn radius bands</strong> (by flight level) affect displayed trajectories and turn behaviour.</p>
+        <p>Default performance comes from the built-in database. <strong>Overrides</strong> are per aircraft type. <strong>Turn radius bands</strong> (by flight level) affect displayed trajectories and turn behaviour.</p>
       </section>
 
       <section id="run-workflow">
-        <h2>6. Run workflow</h2>
+        <h2>6. Starting a simulation</h2>
         <ol>
-          <li>Select an exercise → <strong>RUN Simulation</strong>.</li>
-          <li>Choose <strong>Host</strong> (multiplayer session name), <strong>Join</strong> (pick hosted session), or <strong>Single user</strong>.</li>
-          <li>Hosted: session is created on the server; host pushes state periodically. Join: pick role/sector when prompted.</li>
-          <li>The <strong>simulation modal</strong> opens full screen with the radar canvas.</li>
+          <li>Select an exercise, then choose <strong>RUN Simulation</strong>.</li>
+          <li>Pick <strong>Host</strong> (name your multiplayer session), <strong>Join</strong> (pick a hosted session), or <strong>Single user</strong>.</li>
+          <li>As host, you create the session; joiners connect later. As joiner, you pick role and sector when prompted.</li>
+          <li>The <strong>simulation</strong> view opens full screen with the radar canvas.</li>
         </ol>
         <div class="callout warn">
-          <strong>Host tab behaviour:</strong> Closing the host tab sends a best-effort <code>DELETE</code> to end the session; idle sessions are also pruned server-side if the host stops sending state.
+          <strong>Host tab:</strong> If you close the browser tab while hosting, the application tries to end the session so it does not stay listed forever. Idle hosted sessions may also be removed automatically if the host stops sending updates.
         </div>
       </section>
 
       <section id="multiplayer">
         <h2>7. Multiplayer (host / join)</h2>
         <ul>
-          <li><strong>Host</strong> — Authoritative simulation clock and aircraft physics; pushes JSON state with <code>PUT /api/sessions/&lt;id&gt;/state</code>.</li>
-          <li><strong>Joiners</strong> (EXE, PLN, INSTR, EVAL, OBS, PP) — Poll <code>GET /api/sessions/&lt;id&gt;</code>; display uses host-provided positions and time. Exclusive roles use SQLite-backed slots + heartbeat.</li>
-          <li><strong>PP</strong> — Pseudo-pilot commands to host via <code>pp-lateral</code> / related endpoints.</li>
+          <li><strong>Host</strong> — Runs the simulation clock and aircraft movement; other participants receive updates from the host.</li>
+          <li><strong>Joiners</strong> — Choose roles such as EXEC, planner, instructor, evaluator, observer, or pseudo-pilot where offered. Some roles are exclusive and may require claiming a slot.</li>
+          <li><strong>Pseudo-pilot</strong> — Sends lateral (and related) commands to the host when that mode is active.</li>
         </ul>
       </section>
 
@@ -129,40 +124,40 @@
         </div>
         <div class="manual-table-wrap">
           <table class="manual-table">
-            <thead><tr><th>Control</th><th>Purpose</th></tr></thead>
+            <thead><tr><th>Control</th><th>What it does</th></tr></thead>
             <tbody>
-              <tr><td><strong>Full</strong></td><td>Toggle full-screen / windowed radar view.</td></tr>
-              <tr><td><strong>TTS</strong></td><td>Text-to-speech readbacks in DL mode (when enabled).</td></tr>
-              <tr><td><strong>Clock</strong></td><td>Simulation time (host advances locally; joiners follow host).</td></tr>
-              <tr><td><strong>COLORS</strong></td><td>Style: aircraft, labels, routes, STCA colours, etc.</td></tr>
-              <tr><td><strong>MAP</strong></td><td>Map layers: waypoints, routes, boundaries, airports, runways, centre.</td></tr>
-              <tr><td><strong>SIM Settings</strong></td><td>Radar interval, history dots, trajectories, label drag button, STCA, probing, zoom sensitivity, etc.</td></tr>
-              <tr><td><strong>MODE</strong></td><td>Operation mode (DL, DL+PLN, EXE+PP, …) — hosted games are DL.</td></tr>
-              <tr><td><strong>SPV − / +</strong></td><td>Speed vector length (minutes).</td></tr>
-              <tr><td><strong>RR / FF</strong></td><td>Rewind / fast-forward simulation rate.</td></tr>
-              <tr><td><strong>Pause</strong></td><td>Pause / play (or exit speed mode back to ×1).</td></tr>
-              <tr><td><strong>Stop</strong></td><td>Confirm and end simulation; host deletes session.</td></tr>
+              <tr><td><strong>Full</strong></td><td>Switch between full-screen and windowed radar view.</td></tr>
+              <tr><td><strong>TTS</strong></td><td>Turn text-to-speech readbacks on or off in supported modes.</td></tr>
+              <tr><td><strong>Clock</strong></td><td>Simulation time. Host advances locally; joiners follow the host.</td></tr>
+              <tr><td><strong>COLORS</strong></td><td>Adjust colours for aircraft, labels, routes, STCA, and related items.</td></tr>
+              <tr><td><strong>MAP</strong></td><td>Toggle map layers: waypoints, routes, boundaries, airports, runways, centre waypoint, grid lines.</td></tr>
+              <tr><td><strong>SIM Settings</strong></td><td>Radar interval, history dots, trajectories, which mouse button drags labels, STCA, probing, zoom sensitivity, presets, and more.</td></tr>
+              <tr><td><strong>MODE</strong></td><td>Choose operation mode (for example data link, planner, executive + pseudo-pilot). Hosted games use the data-link style mode.</td></tr>
+              <tr><td><strong>SPV − / +</strong></td><td>Change speed vector length (minutes).</td></tr>
+              <tr><td><strong>RR / FF</strong></td><td>Rewind or fast-forward simulation time.</td></tr>
+              <tr><td><strong>Pause</strong></td><td>Pause and resume, or exit speed mode back to normal rate.</td></tr>
+              <tr><td><strong>Stop</strong></td><td>Confirm and end the simulation; host ends the session for multiplayer.</td></tr>
             </tbody>
           </table>
         </div>
       </section>
 
       <section id="sim-canvas">
-        <h2>9. Radar canvas &amp; map</h2>
+        <h2>9. Radar &amp; map</h2>
         <h3>9.1 Pan &amp; zoom</h3>
         <ul>
-          <li><strong>Scroll wheel</strong> — Zoom centred on the view (sensitivity in SIM Settings).</li>
-          <li><strong>Left-drag</strong> (on empty map, not on label) — Pan the radar.</li>
+          <li><strong>Scroll wheel</strong> — Zoom centred on the view (strength is set under SIM Settings).</li>
+          <li><strong>Left-drag</strong> on empty map (when not using that button for label drag) — Pan the radar.</li>
         </ul>
         <h3>9.2 Aircraft</h3>
-        <p>Aircraft appear as symbols; labels stack with configurable fields. Trajectory lines and STCA overlays depend on settings.</p>
+        <p>Aircraft appear as symbols with labels. Trajectory lines and STCA overlays depend on your SIM Settings.</p>
         <h3>9.3 Measuring</h3>
-        <p><strong>Right-drag</strong> measurement from a point or aircraft — distance readout (see mouse section).</p>
+        <p><strong>Right-drag</strong> from a point or an aircraft to measure distance (see section 10).</p>
       </section>
 
       <section id="mouse-labels">
         <h2>10. Mouse &amp; label interactions</h2>
-        <p>This manual describes interactions using the <strong><code>QCAA_settings</code></strong> sim-settings preset (<code>data/sim_settings_presets.json</code>), where <strong>Label Move = Middle click</strong> — use the <strong>middle</strong> button to drag labels; <strong>left</strong> is used for pan, pickers, map actions, and <strong>right</strong> for measure / DCT / speed cycling as below. If you load a different preset, switch the column “Button” according to your <strong>Label Move</strong> setting.</p>
+        <p>With the default settings, <strong>Label move</strong> is set to the <strong>middle</strong> mouse button: drag labels with the middle button. The <strong>left</strong> button is used for panning, opening pickers, and map actions; the <strong>right</strong> button is used for measure, direct-to path, and speed cycling as described below. If you change <strong>Label move</strong> in SIM Settings, use the button you chose for dragging labels instead of middle.</p>
 
         <h3>10.1 Summary table</h3>
         <div class="manual-table-wrap">
@@ -171,83 +166,83 @@
               <tr><th>Action</th><th>Button</th><th>Where / effect</th></tr>
             </thead>
             <tbody>
-              <tr><td>Pan map</td><td>Left drag</td><td>When not using left for label drag and not picking heading/DCT path.</td></tr>
-              <tr><td>Zoom</td><td>Wheel scroll</td><td>On radar canvas.</td></tr>
-              <tr><td>Drag label</td><td>Configured (left/middle/right)</td><td>Grab label box; z-order brings aircraft to front.</td></tr>
-              <tr><td>Open ALV picker</td><td>Left click</td><td>On ALV field (assigned level).</td></tr>
-              <tr><td>XLV picker / probing</td><td>Left / middle hold</td><td>Middle hold on XLV probes levels (when probing mode on).</td></tr>
-              <tr><td>Speed picker</td><td>Left</td><td>Speed field — IAS/MACH/SELECTED cycling via right-click (see below).</td></tr>
-              <tr><td>Heading select</td><td>Middle click</td><td>On HDG/DCT line — then left click map to set heading, right to cancel.</td></tr>
-              <tr><td>Trajectory toggle</td><td>Middle click</td><td>On ETA estimate / trajectory label region — toggle trajectory display.</td></tr>
-              <tr><td>Callsign</td><td>Middle</td><td>Reserved for trajectory / label actions when overlapping.</td></tr>
-              <tr><td>DCT path draw</td><td>Right on DCT</td><td>Starts path mode; left adds points; right can cancel mode.</td></tr>
-              <tr><td>Cycle speed mode</td><td>Right click</td><td>On speed field — cycles IAS / MACH / SELECTED readout.</td></tr>
-              <tr><td>Measure distance</td><td>Right drag</td><td>From empty map or aircraft; not started on label body (except DCT/speed special cases).</td></tr>
-              <tr><td>Free-text icon</td><td>Left</td><td>If free-text column enabled — opens small text modal.</td></tr>
+              <tr><td>Pan map</td><td>Left drag</td><td>When left is not used for label drag and you are not picking heading or direct path.</td></tr>
+              <tr><td>Zoom</td><td>Wheel scroll</td><td>On the radar canvas.</td></tr>
+              <tr><td>Drag label</td><td>As set in Label move</td><td>Grab the label box; the aircraft is brought to the front.</td></tr>
+              <tr><td>Open assigned level (ALV) picker</td><td>Left click</td><td>On the assigned level field.</td></tr>
+              <tr><td>Exit level / probing</td><td>Left / middle hold</td><td>Middle hold on exit level probes levels when probing is enabled.</td></tr>
+              <tr><td>Speed picker</td><td>Left</td><td>Speed field; right-click cycles readout modes where applicable.</td></tr>
+              <tr><td>Heading select</td><td>Middle click</td><td>On the heading / direct line — then left-click the map to set heading, right-click to cancel.</td></tr>
+              <tr><td>Trajectory toggle</td><td>Middle click</td><td>On the ETA or trajectory area — toggles trajectory display.</td></tr>
+              <tr><td>Callsign area</td><td>Middle</td><td>Reserved for trajectory and label actions when overlapping.</td></tr>
+              <tr><td>Direct path draw</td><td>Right on direct</td><td>Starts path mode; left adds points; right can cancel.</td></tr>
+              <tr><td>Cycle speed mode</td><td>Right click</td><td>On the speed field — cycles IAS / MACH / SELECTED where applicable.</td></tr>
+              <tr><td>Measure distance</td><td>Right drag</td><td>From empty map or aircraft; not started on the label body except where direct or speed applies.</td></tr>
+              <tr><td>Free-text line</td><td>Left</td><td>If the free-text column is shown — opens the short text entry.</td></tr>
             </tbody>
           </table>
         </div>
         <div class="callout">
-          <strong>Heading select mode:</strong> After middle-click on HDG/DCT, <strong>left-click</strong> the map commits the heading; <strong>right-click</strong> cancels. This matches in-code handling of <code>simulationIsSelectingHeading</code>.
+          <strong>Heading select:</strong> After middle-click on HDG/DCT, <strong>left-click</strong> the map to confirm the heading; <strong>right-click</strong> cancels.
         </div>
       </section>
 
       <section id="label-fields">
-        <h2>11. Label fields &amp; pickers (<code>QCAA_settings</code>)</h2>
-        <p>Label layout in this chapter follows the shared preset named <strong>QCAA_settings</strong> (see <code>data/sim_settings_presets.json</code>). Load it from <strong>SIM Settings → Load preset</strong> (or ensure your saved settings match). Styling in the figure uses the preset’s green-on-grey label colours as a guide.</p>
+        <h2>11. Label layout &amp; fields</h2>
+        <p>The following describes the <strong>default label layout</strong> (five rows, five columns). You can change the grid under <strong>SIM Settings → Edit Label</strong> (password may be required). If you load a different preset or saved layout, field positions may differ.</p>
 
-        <h3>11.1 Preset options tied to QCAA label</h3>
+        <h3>11.1 Options that go with the default layout</h3>
         <ul>
-          <li><strong>Label Move:</strong> Middle click (drag entire label with middle button).</li>
-          <li><strong>Heading select increment:</strong> 5° (when committing heading from HDG/DCT).</li>
-          <li><strong>Probing level:</strong> Same route (XLV probing highlights aircraft on the same route).</li>
-          <li><strong>TTS:</strong> Enabled in preset (strip shows TTS when loaded).</li>
-          <li><strong>Trajectory display:</strong> Turn radius (display style).</li>
+          <li><strong>Label move:</strong> Middle button (drag the label with the middle mouse button).</li>
+          <li><strong>Heading select increment:</strong> 5° steps when confirming a heading from the HDG/DCT line.</li>
+          <li><strong>Probing level:</strong> Same route (exit-level probing highlights aircraft on the same route).</li>
+          <li><strong>TTS:</strong> On by default in the bundled settings.</li>
+          <li><strong>Trajectory display:</strong> Turn-radius style.</li>
         </ul>
 
-        <h3>11.2 <code>QCAA_settings</code> grid (5×5)</h3>
+        <h3>11.2 Default grid (5×5)</h3>
         <div class="manual-table-wrap">
           <table class="manual-table">
-            <thead><tr><th>Row</th><th>Columns (fields)</th></tr></thead>
+            <thead><tr><th>Row</th><th>Columns (left to right)</th></tr></thead>
             <tbody>
-              <tr><td>1</td><td><code>CALLSIGN</code> · <code>RWY</code> · <code>EXIT_WAYPOINT</code> · <code>AIRCRAFT_TYPE</code> · (empty)</td></tr>
-              <tr><td>2</td><td><code>MODE_C_ALT</code> · <code>GS</code> · <code>HDG_DCT</code> · <code>DESTINATION</code> · (empty)</td></tr>
-              <tr><td>3</td><td><code>ALV</code> · <code>MODE_S_ALT</code> · <code>IAS</code> · <code>ROC</code> · <code>EXIT_LEVEL</code> (XLV)</td></tr>
-              <tr><td>4</td><td><code>FREE_TEXT</code> · (empty ×4)</td></tr>
+              <tr><td>1</td><td>Callsign · Runway · Exit waypoint · Aircraft type · (spare)</td></tr>
+              <tr><td>2</td><td>Mode C altitude · Ground speed · Heading / DCT · Destination · (spare)</td></tr>
+              <tr><td>3</td><td>Assigned level (ALV) · Mode S altitude · Speed (IAS) · Rate of climb/desc · Exit level (XLV)</td></tr>
+              <tr><td>4</td><td>Free-text line · (empty · empty · empty · empty)</td></tr>
               <tr><td>5</td><td>(empty ×5)</td></tr>
             </tbody>
           </table>
         </div>
 
-        <h3>11.3 Field reference &amp; typical access (QCAA)</h3>
+        <h3>11.3 Fields and how you use them</h3>
         <div class="manual-table-wrap">
           <table class="manual-table">
-            <thead><tr><th>Field</th><th>Role</th><th>Typical access</th></tr></thead>
+            <thead><tr><th>Field</th><th>Role</th><th>Typical interaction</th></tr></thead>
             <tbody>
-              <tr><td><code>CALLSIGN</code></td><td>Flight ID</td><td>Middle-click area can interact with trajectory/callsign behaviour; drag label with <strong>middle</strong> on label chrome.</td></tr>
-              <tr><td><code>RWY</code></td><td>Runway</td><td>Left-click opens runway picker where implemented.</td></tr>
-              <tr><td><code>EXIT_WAYPOINT</code></td><td>Exit point</td><td>Display / editing per sim rules.</td></tr>
-              <tr><td><code>AIRCRAFT_TYPE</code></td><td>Type code</td><td>Display.</td></tr>
-              <tr><td><code>MODE_C_ALT</code></td><td>Mode C altitude</td><td>Display (radar altitude).</td></tr>
-              <tr><td><code>GS</code></td><td>Ground speed</td><td>Display.</td></tr>
-              <tr><td><code>HDG_DCT</code></td><td>Heading / direct-to</td><td><strong>Middle-click</strong> starts heading select → <strong>left</strong> on map commits, <strong>right</strong> cancels. <strong>Right-click</strong> on DCT starts DCT path mode (then left adds points).</td></tr>
-              <tr><td><code>DESTINATION</code></td><td>Dest.</td><td>Display.</td></tr>
-              <tr><td><code>ALV</code></td><td>Assigned level</td><td><strong>Left-click</strong> opens ALV picker (scroll list).</td></tr>
-              <tr><td><code>MODE_S_ALT</code></td><td>Mode S altitude</td><td>Display.</td></tr>
-              <tr><td><code>IAS</code></td><td>Speed readout</td><td><strong>Left</strong> opens IAS/MACH picker; <strong>right-click</strong> cycles readout mode where applicable.</td></tr>
-              <tr><td><code>ROC</code></td><td>Rate of climb/descent</td><td>Display.</td></tr>
-              <tr><td><code>EXIT_LEVEL</code> (XLV)</td><td>Exit FL / probing</td><td><strong>Left</strong> opens XLV picker; with probing mode, <strong>middle hold</strong> on XLV value for hold-to-probe highlighting.</td></tr>
-              <tr><td><code>FREE_TEXT</code></td><td>Custom line</td><td><strong>Left-click</strong> free-text icon opens the short text modal (if icon shown).</td></tr>
+              <tr><td>Callsign</td><td>Flight ID</td><td>Middle-click area for trajectory/callsign behaviour; drag the label with the <strong>middle</strong> button on the label frame.</td></tr>
+              <tr><td>Runway</td><td>Runway</td><td>Left-click opens the runway picker where available.</td></tr>
+              <tr><td>Exit waypoint</td><td>Exit point</td><td>Shown / edited per simulation rules.</td></tr>
+              <tr><td>Aircraft type</td><td>Type code</td><td>Display.</td></tr>
+              <tr><td>Mode C altitude</td><td>Radar altitude</td><td>Display.</td></tr>
+              <tr><td>Ground speed</td><td>Speed over ground</td><td>Display.</td></tr>
+              <tr><td>Heading / DCT</td><td>Heading and direct-to</td><td><strong>Middle-click</strong> starts heading select → <strong>left</strong> on map commits, <strong>right</strong> cancels. <strong>Right-click</strong> on DCT starts direct path mode (left adds points).</td></tr>
+              <tr><td>Destination</td><td>Destination</td><td>Display.</td></tr>
+              <tr><td>Assigned level (ALV)</td><td>Cleared level</td><td><strong>Left-click</strong> opens the level picker (scroll the list).</td></tr>
+              <tr><td>Mode S altitude</td><td>Mode S altitude</td><td>Display.</td></tr>
+              <tr><td>Speed (IAS)</td><td>Speed readout</td><td><strong>Left</strong> opens IAS/MACH picker; <strong>right-click</strong> cycles readout mode where applicable.</td></tr>
+              <tr><td>Rate of climb/desc</td><td>Vertical rate</td><td>Display.</td></tr>
+              <tr><td>Exit level (XLV)</td><td>Exit flight level / probing</td><td><strong>Left</strong> opens exit level picker; with probing, <strong>middle hold</strong> on the value for hold-to-probe highlighting.</td></tr>
+              <tr><td>Free-text</td><td>Custom line</td><td><strong>Left-click</strong> the icon opens short text entry when shown.</td></tr>
             </tbody>
           </table>
         </div>
 
-        <h3>11.4 Visual reference (QCAA-style)</h3>
+        <h3>11.4 Visual reference (default style)</h3>
         <div class="figure">
-          <div class="figure-title">Figure — Label block (QCAA_settings layout, schematic)</div>
+          <div class="figure-title">Figure — Label block (default layout, schematic)</div>
           <svg class="mock-label-svg" viewBox="0 0 300 168" xmlns="http://www.w3.org/2000/svg">
             <rect x="6" y="6" width="288" height="156" rx="6" fill="#454545" stroke="#27aa2f" stroke-width="2"/>
-            <text x="14" y="22" fill="#27aa2f" font-size="9" font-family="system-ui,sans-serif">QCAA_settings label</text>
+            <text x="14" y="22" fill="#27aa2f" font-size="9" font-family="system-ui,sans-serif">Default label layout</text>
             <text x="14" y="40" fill="#27aa2f" font-size="10" font-family="monospace">CALLSIGN</text>
             <text x="88" y="40" fill="#27aa2f" font-size="10" font-family="monospace">RWY</text>
             <text x="128" y="40" fill="#27aa2f" font-size="9" font-family="monospace">EXIT_WP</text>
@@ -264,127 +259,49 @@
             <text x="14" y="100" fill="#27aa2f" font-size="9" font-family="monospace">FREE_TEXT …</text>
             <text x="14" y="148" fill="#737373" font-size="8" font-family="sans-serif">Drag label: middle · Pan map: left drag · Zoom: wheel</text>
           </svg>
-          <p style="font-size:0.85rem;color:var(--muted);margin:0.5rem 0 0;">Colours approximate the <code>QCAA_settings</code> <code>simulationStyle.labels</code> / aircraft colours. Actual rendering uses live data and <strong>COLORS</strong> overrides.</p>
+          <p style="font-size:0.85rem;color:var(--muted);margin:0.5rem 0 0;">Colours match the default green-on-grey label style. Live data and <strong>COLORS</strong> overrides may change appearance.</p>
         </div>
 
-        <h3>11.5 Editable layout</h3>
-        <p><strong>SIM Settings → Edit Label</strong> (password may be required) edits the same kind of 5×5 grid. To match QCAA exactly, load the <strong>QCAA_settings</strong> preset or copy its <code>labelLayout</code> from the JSON file.</p>
+        <h3>11.5 Editing the layout</h3>
+        <p><strong>SIM Settings → Edit Label</strong> opens the same kind of 5×5 grid so you can assign which data appears in each cell. To restore the factory layout and related options, use <strong>SIM Settings → Load preset</strong> and pick <strong>Default_Settings</strong> if it appears in the list.</p>
 
         <h3>11.6 Floating pickers</h3>
-        <p>ALV, XLV, IAS/MACH, DCT waypoint list, and runway pickers open as list overlays — <strong>scroll</strong> inside the list when there are many options.</p>
+        <p>Assigned level, exit level, IAS/MACH, direct waypoint list, and runway pickers open as list overlays — <strong>scroll</strong> inside the list when there are many options.</p>
       </section>
 
       <section id="sim-settings">
-        <h2>12. SIM Settings (detailed)</h2>
+        <h2>12. SIM Settings options</h2>
         <ul>
-          <li><strong>Radar update (seconds)</strong> — Period for position updates and label alignment to radar sweeps.</li>
-          <li><strong>History dots</strong> — 0–7 past positions as faint dots.</li>
-          <li><strong>Trajectory display</strong> — Point-to-point vs turn-radius <em>drawing</em>.</li>
-          <li><strong>Trajectory show</strong> — Estimates only vs estimates + FL labels.</li>
-          <li><strong>Label Move</strong> — Mouse button used to drag labels.</li>
-          <li><strong>Heading select increment</strong> — 1°, 5°, or 10° when committing heading.</li>
+          <li><strong>Radar update (seconds)</strong> — How often positions update and labels align with radar sweeps.</li>
+          <li><strong>History dots</strong> — Up to seven past positions shown as faint dots.</li>
+          <li><strong>Trajectory display</strong> — Point-to-point versus turn-radius drawing style.</li>
+          <li><strong>Trajectory display of labels</strong> — Show estimates only, or estimates plus flight-level labels.</li>
+          <li><strong>Label move</strong> — Which mouse button drags labels.</li>
+          <li><strong>Heading select increment</strong> — 1°, 5°, or 10° when confirming a heading.</li>
           <li><strong>Zoom sensitivity</strong> — Wheel zoom strength (1–10).</li>
-          <li><strong>Min LOC approach distance (NM)</strong> — Arming ILS/LLZ/GPS approaches.</li>
-          <li><strong>Probing level (XLV)</strong> — Off / On / same route / same crossing routes + highlight colours.</li>
-          <li><strong>STCA</strong> — Type (on-track / trajectory / both), separation NM, lookahead, optional trigger dots.</li>
-          <li><strong>TTS</strong> — Toggle in strip; actual enable also in settings flow.</li>
-          <li><strong>Presets</strong> — Load/save full sim settings + map + style via server presets. The bundled <strong>QCAA_settings</strong> preset defines the Qatar-style label grid, middle-button label move, TTS on, turn-radius trajectory display, and probing colours documented in §11.</li>
+          <li><strong>Min LOC approach distance (NM)</strong> — Distance to the runway for arming ILS, localizer, or GPS approaches.</li>
+          <li><strong>Probing level (exit level)</strong> — Off, on, same route, or same crossing routes, plus highlight and dim colours.</li>
+          <li><strong>STCA</strong> — Conflict check type, separation distance, lookahead time, optional trigger dots.</li>
+          <li><strong>TTS</strong> — Also available from the strip; must be enabled in settings for readbacks to work.</li>
+          <li><strong>Presets</strong> — Load or save the full radar, map, and appearance settings. The application ships with a <strong>Default_Settings</strong> preset that matches the default label grid, middle-button label move, TTS on, turn-radius trajectories, and probing colours described in section 11.</li>
         </ul>
       </section>
 
       <section id="modes">
         <h2>13. Operation modes</h2>
-        <p>Modes include DL (data link), combinations with planner (PLN), executive + pseudo-pilot (EXE+PP), and AI-assisted variants. The <strong>MODE</strong> button opens a selector; hosted sessions run as <strong>DL</strong> with role-specific behaviour for joiners (e.g. EXE+PP restrictions, PP lateral commands).</p>
+        <p>Modes include data link (DL), combinations with the planner (PLN), executive plus pseudo-pilot (EXE+PP), and other variants. Press <strong>MODE</strong> to open the selector. Hosted sessions run in the data-link style with role-specific behaviour for joiners (for example pseudo-pilot lateral commands where allowed).</p>
       </section>
 
-      <section id="workflows">
-        <h2>14. Workflows</h2>
-        <h3>14.1 Host simulation loop (single browser)</h3>
-        <pre style="background:var(--code-bg);padding:1rem;border-radius:8px;overflow:auto;font-size:0.8rem;line-height:1.4;">
-Exercise + sector load → simulationData in memory
-       ↓
-Clock tick (250 ms) advances sim time if not paused
-       ↓
-Aircraft alt / speed / heading integration (DL)
-       ↓
-Radar canvas draw at sim-second boundaries + STCA cache
-       ↓
-[Hosted] PUT /state every 500 ms with JSON snapshot
-        </pre>
-        <h3>14.2 Joiner loop</h3>
-        <pre style="background:var(--code-bg);padding:1rem;border-radius:8px;overflow:auto;font-size:0.8rem;line-height:1.4;">
-GET /sessions/:id every 500 ms
-       ↓
-Reject stale packets (host time older than last applied)
-       ↓
-applySessionState → aircraft + host clock only
-       ↓
-Redraw radar; no local physics integration
-        </pre>
-        <h3>14.3 DCT path (DL)</h3>
-        <ol>
-          <li>Right-click the <strong>DCT</strong> field on a label → path mode starts.</li>
-          <li>Left-click map or waypoints to add legs (snaps near waypoints).</li>
-          <li>Right-click again to cancel path mode or complete per on-screen prompts.</li>
-        </ol>
-        <h3>14.4 Heading command</h3>
-        <ol>
-          <li>Middle-click <strong>HDG/DCT</strong> line → heading cursor mode.</li>
-          <li>Left-click map for direction; increments from SIM Settings apply.</li>
-          <li>Right-click to cancel.</li>
-        </ol>
-      </section>
-
-      <section id="code-map">
-        <h2>15. Application structure (code)</h2>
-        <p>This section maps major <strong>behavioural</strong> areas to the codebase (not an exhaustive list of every function — <code>main.js</code> is very large).</p>
-        <h3>15.1 Client (<code>static/js/main.js</code>)</h3>
+      <section id="tips">
+        <h2>14. Tips</h2>
         <ul>
-          <li><strong>Modals &amp; navigation:</strong> <code>openModal</code>, <code>closeModal</code>, exercise/sector list rendering.</li>
-          <li><strong>Simulation lifecycle:</strong> <code>startSimulation</code>, <code>stopSimulation</code>, <code>initSimulationCanvas</code>, <code>drawSimulationCanvas</code>.</li>
-          <li><strong>Clock:</strong> <code>simulationClockTick</code>, <code>getEffectiveSimulationSimTimeMs</code>, <code>buildSessionState</code> (host).</li>
-          <li><strong>Multiplayer:</strong> <code>applySessionState</code>, <code>syncJoinerClockFromHostState</code>, join polling, slot heartbeat.</li>
-          <li><strong>Canvas input:</strong> <code>setupSimulationCanvasInteractions</code> — wheel zoom, pan, label drag, pickers, measuring, DCT path, heading select.</li>
-          <li><strong>Aircraft motion (host/solo):</strong> <code>updateSimulationAircraftAltitudes</code>, <code>updateSimulationAircraftSpeeds</code>, <code>updateSimulationAircraftHeadings</code>, <code>getAircraftPositionAtRadarUpdate</code>.</li>
-          <li><strong>Settings:</strong> <code>loadSimulationSettings</code>, <code>applySimulationSettingsFromControls</code>, label layout helpers.</li>
-          <li><strong>Unload:</strong> <code>sendHostSessionDeleteKeepalive</code>, <code>installHostAutoPauseWhenTabHidden</code>.</li>
-        </ul>
-        <h3>15.2 Server (<code>app.py</code>)</h3>
-        <ul>
-          <li>Flask routes for sectors, exercises, aircraft DB, turn bands, sim presets.</li>
-          <li>Session store <code>_sessions</code>, <code>PUT /state</code>, <code>GET</code> session, <code>DELETE</code>, join-slots SQLite, PP lateral/vertical hooks.</li>
-          <li>Idle session pruning and host activity timestamps.</li>
-        </ul>
-        <h3>15.3 Assets</h3>
-        <ul>
-          <li><code>static/css/style.css</code> — App chrome and simulation styling.</li>
-          <li><code>static/js/tts/</code> — TTS helpers for spoken readbacks.</li>
-          <li><code>data/*.json</code> — Default sectors, exercises, presets.</li>
+          <li><strong>Direct path (DL):</strong> Right-click the <strong>DCT</strong> field → path mode. Left-click the map or waypoints to add legs. Right-click again to cancel or finish as prompted.</li>
+          <li><strong>Heading:</strong> Middle-click <strong>HDG/DCT</strong> → left-click the map for direction (step size from SIM Settings) → right-click to cancel.</li>
+          <li><strong>Host away from keyboard:</strong> The simulation may pause when you hide the host tab, depending on your environment.</li>
         </ul>
       </section>
 
-      <section id="api">
-        <h2>16. Server API summary</h2>
-        <div class="manual-table-wrap">
-          <table class="manual-table">
-            <thead><tr><th>Method</th><th>Path</th><th>Purpose</th></tr></thead>
-            <tbody>
-              <tr><td>GET</td><td><code>/</code></td><td>Main page</td></tr>
-              <tr><td>GET</td><td><code>/health</code></td><td>Health check</td></tr>
-              <tr><td>GET/POST</td><td><code>/api/sectors</code></td><td>List / save sectors</td></tr>
-              <tr><td>GET/POST</td><td><code>/api/exercises</code></td><td>List / save exercises</td></tr>
-              <tr><td>GET/POST</td><td><code>/api/sessions</code></td><td>List / create hosted session</td></tr>
-              <tr><td>PUT</td><td><code>/api/sessions/&lt;id&gt;/state</code></td><td>Host pushes simulation JSON</td></tr>
-              <tr><td>GET</td><td><code>/api/sessions/&lt;id&gt;</code></td><td>Joiner fetches state</td></tr>
-              <tr><td>DELETE</td><td><code>/api/sessions/&lt;id&gt;</code></td><td>Remove session</td></tr>
-              <tr><td>various</td><td><code>/api/sessions/.../join-slots*</code></td><td>Role claims &amp; heartbeat</td></tr>
-              <tr><td>GET/POST</td><td><code>/api/sim-settings-presets</code></td><td>Shared named presets</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <p style="margin-top:2rem;font-size:0.85rem;color:var(--muted);">AiTC User Manual — generated for the application repository. For the latest behaviour, verify against <code>main.js</code> and <code>templates/index.html</code>.</p>
+      <p style="margin-top:2rem;font-size:0.85rem;color:var(--muted);">AiTC User Manual — describes on-screen behaviour for operators.</p>
     </main>
   </div>
 </body>

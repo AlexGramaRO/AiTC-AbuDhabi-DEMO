@@ -4329,29 +4329,29 @@ function installHostAutoPauseWhenTabHidden() {
 // Simulation style controls (colors/transparency/thickness) - simulation only
 const SIM_STYLE_STORAGE_KEY = 'atc_simulation_style_v1';
 const SIM_STYLE_DEFAULTS = {
-    waypoints: { color: '#000000', alpha: 1.0 },
-    routes: { color: '#000000', alpha: 1.0, width: 2 },
-    boundaries: { color: '#0000ff', alpha: 1.0, width: 2 },
-    background: { color: '#ffffff' },
-    labels: { textColor: '#111827', backgroundColor: '#ffffff' },
-    modeS: { color: '#9CA3AF' },
-    aircraft: { targetColor: '#111827' },
-    trajectory: { color: '#111827' }
+    waypoints: { color: '#757575', alpha: 0.52 },
+    routes: { color: '#d3e7c5', alpha: 0.33, width: 1 },
+    boundaries: { color: '#0000ff', alpha: 0.72, width: 1 },
+    background: { color: '#080808' },
+    labels: { textColor: '#27aa2f', backgroundColor: '#454545' },
+    modeS: { color: '#9ca3af' },
+    aircraft: { targetColor: '#04951c' },
+    trajectory: { color: '#a6bb07' }
 };
 let simulationStyle = JSON.parse(JSON.stringify(SIM_STYLE_DEFAULTS));
 
 // Simulation map controls (visibility + sizes) - simulation only
 const SIM_MAP_STORAGE_KEY = 'atc_simulation_map_v1';
 const SIM_MAP_DEFAULTS = {
-    waypointNames: { enabled: true, size: 12 },
-    waypointTriangles: { enabled: true, size: 8 },
-    labelSize: 12,
+    waypointNames: { enabled: true, size: 10 },
+    waypointTriangles: { enabled: true, size: 4 },
+    labelSize: 19,
     routes: { enabled: true, selectedKeys: null }, // null => all routes
     boundaries: { enabled: true },
-    latLonLines: { enabled: true }, // grid + axes labels/lines
-    centerWaypoint: { enabled: true }, // draw CENTER waypoint (still used as reference even if hidden)
-    airports: { enabled: false, selectedIcaos: null }, // null => all airports
-    runways: { enabled: false, selectedKeys: null } // null => all runways
+    latLonLines: { enabled: false }, // grid + axes labels/lines
+    centerWaypoint: { enabled: false }, // draw CENTER waypoint (still used as reference even if hidden)
+    airports: { enabled: true, selectedIcaos: null }, // null => all airports
+    runways: { enabled: true, selectedKeys: null } // null => all runways
 };
 let simulationMap = JSON.parse(JSON.stringify(SIM_MAP_DEFAULTS));
 
@@ -4359,19 +4359,19 @@ let simulationMap = JSON.parse(JSON.stringify(SIM_MAP_DEFAULTS));
 const SIM_SETTINGS_STORAGE_KEY = 'atc_simulation_settings_v1';
 const SIM_SETTINGS_DEFAULTS = {
     radarUpdateSeconds: 6,
-    historyDots: 5,
+    historyDots: 7,
     spvEnabled: true,
     spvMinutes: 1,
-    ttsEnabled: false,
-    trajectoryDisplayMode: 'point_to_point', // 'point_to_point' | 'turn_radius' (display only)
+    ttsEnabled: true,
+    trajectoryDisplayMode: 'turn_radius', // 'point_to_point' | 'turn_radius' (display only)
     trajectoryShowLabels: 'estimates_and_fl', // 'estimates_only' | 'estimates_and_fl' (FL still computed when hidden)
-    zoomSensitivity: 5,
-    labelMoveButton: 'left', // 'left' | 'middle' | 'right'
-    headingSelectIncrement: 1, // 1 | 5 | 10
+    zoomSensitivity: 2,
+    labelMoveButton: 'middle', // 'left' | 'middle' | 'right'
+    headingSelectIncrement: 5, // 1 | 5 | 10
     minLocApproachDistNm: 5, // Minimum distance to runway for ILS/LLZ/GPS arming (NM)
-    probingLevelMode: 'off', // 'off' | 'on' | 'same_route' | 'same_crossing_routes'
-    probingHighlightColor: '#111827',
-    probingDimColor: '#9CA3AF',
+    probingLevelMode: 'same_route', // 'off' | 'on' | 'same_route' | 'same_crossing_routes'
+    probingHighlightColor: '#c7621a',
+    probingDimColor: '#737373',
     stcaGeneralNm: 5, // General STCA horizontal separation (NM)
     stcaLookAheadSeconds: 120, // Look ahead time (seconds)
     stcaType: 'on_track', // 'on_track' | 'on_trajectory' | 'on_track_and_trajectory'
@@ -4383,26 +4383,25 @@ const SIM_SETTINGS_DEFAULTS = {
             { field: 'CALLSIGN', freeText: '' },
             { field: 'RWY', freeText: '' },
             { field: 'EXIT_WAYPOINT', freeText: '' },
-            { field: '', freeText: '' },
-            { field: '', freeText: '' },
+            { field: 'AIRCRAFT_TYPE', freeText: '' },
+            { field: '', freeText: '' }
+        ],
+        [
+            { field: 'MODE_C_ALT', freeText: '' },
+            { field: 'GS', freeText: '' },
+            { field: 'HDG_DCT', freeText: '' },
+            { field: 'DESTINATION', freeText: '' },
             { field: '', freeText: '' }
         ],
         [
             { field: 'ALV', freeText: '' },
-            { field: '', freeText: '' },
-            { field: '', freeText: '' },
-            { field: '', freeText: '' },
-            { field: '', freeText: '' }
+            { field: 'MODE_S_ALT', freeText: '' },
+            { field: 'IAS', freeText: '' },
+            { field: 'ROC', freeText: '' },
+            { field: 'EXIT_LEVEL', freeText: '' }
         ],
         [
-            { field: 'GS', freeText: '' },
-            { field: '', freeText: '' },
-            { field: '', freeText: '' },
-            { field: '', freeText: '' },
-            { field: '', freeText: '' }
-        ],
-        [
-            { field: '', freeText: '' },
+            { field: 'FREE_TEXT', freeText: '' },
             { field: '', freeText: '' },
             { field: '', freeText: '' },
             { field: '', freeText: '' },
