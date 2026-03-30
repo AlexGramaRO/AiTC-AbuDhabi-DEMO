@@ -897,34 +897,40 @@
                 <!-- Top Control Strip -->
                 <div class="simulation-control-strip">
                     <div class="simulation-strip-content">
-                        <h2 id="simulationTitle">Simulation</h2>
-                        <div class="simulation-clock-wrap">
-                            <button class="btn btn-secondary sim-fullscreen-btn" id="simulationFullscreenBtn" title="Full screen / Windowed">
-                                <span id="simulationFullscreenLabel">Full Screen</span>
-                            </button>
-                            <button class="btn btn-secondary sim-tts-toggle" id="simulationTtsToggleBtn" title="Text-to-Speech (DL mode)">
-                                <span class="sim-tts-title">TTS</span>
-                                <span class="sim-tts-value" id="simulationTtsValue">OFF</span>
-                            </button>
-                            <div id="simulationClock" class="simulation-clock">00:00:00</div>
-                            <div id="simulationSpeedStatus" class="simulation-speed-status"></div>
+                        <div class="simulation-strip-left">
+                            <h2 id="simulationTitle">Simulation</h2>
+                            <div class="simulation-clock-wrap">
+                                <button class="btn btn-secondary sim-fullscreen-btn" id="simulationFullscreenBtn" title="Full screen / Windowed">
+                                    <span id="simulationFullscreenLabel">Full Screen</span>
+                                </button>
+                                <button class="btn btn-secondary sim-tts-toggle" id="simulationTtsToggleBtn" title="Text-to-Speech (DL mode)">
+                                    <span class="sim-tts-title">TTS</span>
+                                    <span class="sim-tts-value" id="simulationTtsValue">OFF</span>
+                                </button>
+                                <div id="simulationClock" class="simulation-clock">00:00:00</div>
+                                <div id="simulationSpeedStatus" class="simulation-speed-status"></div>
+                            </div>
                         </div>
                         <div class="simulation-controls">
-                            <button class="btn btn-secondary" id="simulationColorsBtn">COLORS</button>
-                            <button class="btn btn-secondary" id="simulationMapBtn">MAP</button>
-                            <button class="btn btn-secondary" id="simulationSettingsBtn" type="button">SIM Settings</button>
-                            <div class="sim-spv-controls" aria-label="Speed vector controls">
-                                <button class="btn btn-secondary sim-spv-step" id="spvMinusBtn">-</button>
-                                <button class="btn btn-secondary sim-spv-toggle" id="spvToggleBtn">
-                                    <span class="sim-spv-title">SPV</span>
-                                    <span class="sim-spv-value" id="spvValueText">1</span>
-                                </button>
-                                <button class="btn btn-secondary sim-spv-step" id="spvPlusBtn">+</button>
+                            <div class="sim-controls-main">
+                                <button class="btn btn-secondary" id="simulationColorsBtn">COLORS</button>
+                                <button class="btn btn-secondary" id="simulationMapBtn">MAP</button>
+                                <button class="btn btn-secondary" id="simulationSettingsBtn" type="button">SIM Settings</button>
+                                <div class="sim-spv-controls" aria-label="Speed vector controls">
+                                    <button class="btn btn-secondary sim-spv-step" id="spvMinusBtn">-</button>
+                                    <button class="btn btn-secondary sim-spv-toggle" id="spvToggleBtn">
+                                        <span class="sim-spv-title">SPV</span>
+                                        <span class="sim-spv-value" id="spvValueText">1</span>
+                                    </button>
+                                    <button class="btn btn-secondary sim-spv-step" id="spvPlusBtn">+</button>
+                                </div>
                             </div>
-                            <button type="button" class="btn btn-secondary sim-tri-btn sim-tri-rr" id="rewindSimulationBtn" title="Rewind">RR</button>
-                            <button class="btn btn-secondary" id="pauseSimulationBtn">Pause</button>
-                            <button type="button" class="btn btn-secondary sim-tri-btn sim-tri-ff" id="fastForwardSimulationBtn" title="Fast forward">FF</button>
-                            <button class="btn btn-secondary" id="stopSimulationBtn">Stop</button>
+                            <div class="sim-playback-cluster" aria-label="Playback controls">
+                                <button type="button" class="btn btn-secondary sim-tri-btn sim-tri-rr" id="rewindSimulationBtn" title="Rewind">RR</button>
+                                <button class="btn btn-secondary" id="pauseSimulationBtn">Pause</button>
+                                <button type="button" class="btn btn-secondary sim-tri-btn sim-tri-ff" id="fastForwardSimulationBtn" title="Fast forward">FF</button>
+                                <button class="btn btn-secondary" id="stopSimulationBtn">Stop</button>
+                            </div>
                         </div>
                     </div>
                 </div>
