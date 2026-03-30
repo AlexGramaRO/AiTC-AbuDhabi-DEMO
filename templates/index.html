@@ -10,20 +10,28 @@
     <div class="container">
         <main>
             <div class="button-row">
-                <button class="btn btn-center btn-round btn-success" id="startSimulationBtn">
+                <button class="btn btn-center btn-round btn-success" id="startSimulationBtn" type="button">
                     <span class="btn-icon">▶️</span>
                     <span class="btn-text">Start Simulation</span>
                 </button>
 
-                <button class="btn btn-side" id="settingsBtn">
+                <button class="btn btn-side" id="settingsBtn" type="button">
                     <span class="btn-icon">⚙️</span>
                     <span class="btn-text">Settings</span>
+                </button>
+
+                <button class="btn btn-side" id="userManualDemoBtn" type="button">
+                    <span class="btn-icon">📖</span>
+                    <span class="btn-text-stack">
+                        <span class="btn-text-line">User Manual</span>
+                        <span class="btn-text-line btn-text-demo">DEMO</span>
+                    </span>
                 </button>
             </div>
         </main>
 
         <footer>
-            <p>AiTC v1.0 · <a href="/manual" style="color: rgba(74, 144, 226, 0.95);">User manual</a></p>
+            <p>DEMO AiTC<sup class="reg-mark">&reg;</sup></p>
         </footer>
     </div>
 
@@ -242,13 +250,13 @@
     <div id="selectExerciseModal" class="modal">
         <div class="modal-content modal-large">
             <div class="modal-header">
-                <h2 id="selectExerciseTitle">Start Simulation - Select Exercise</h2>
+                <h2 id="selectExerciseTitle">Start Simulation</h2>
                 <button class="modal-close" id="closeSelectExerciseBtn">&times;</button>
             </div>
             <div class="modal-body">
                 <!-- Step 1: Sector Selection -->
                 <div id="sectorSelectionStep" class="selection-step">
-                    <h3 class="step-title">Step 1: Select a Sector</h3>
+                    <h3 class="step-title">Step 1: Select an Airspace</h3>
                     <div id="sectorsList" class="sectors-grid">
                         <!-- Sectors will be dynamically added here -->
                     </div>
@@ -258,7 +266,7 @@
                 <div id="exerciseSelectionStep" class="selection-step" style="display: none;">
                     <div class="step-header">
                         <button class="btn-back" id="backToSectorsBtn">
-                            <span>←</span> Back to Sectors
+                            <span>←</span> Back to Airspace
                         </button>
                         <h3 class="step-title" id="selectedSectorTitle">Select an Exercise</h3>
                     </div>
@@ -892,7 +900,7 @@
                         <h2 id="simulationTitle">Simulation</h2>
                         <div class="simulation-clock-wrap">
                             <button class="btn btn-secondary sim-fullscreen-btn" id="simulationFullscreenBtn" title="Full screen / Windowed">
-                                <span id="simulationFullscreenLabel">Full</span>
+                                <span id="simulationFullscreenLabel">Full Screen</span>
                             </button>
                             <button class="btn btn-secondary sim-tts-toggle" id="simulationTtsToggleBtn" title="Text-to-Speech (DL mode)">
                                 <span class="sim-tts-title">TTS</span>
@@ -904,11 +912,7 @@
                         <div class="simulation-controls">
                             <button class="btn btn-secondary" id="simulationColorsBtn">COLORS</button>
                             <button class="btn btn-secondary" id="simulationMapBtn">MAP</button>
-                            <button class="btn btn-secondary" id="simulationSettingsBtn">SIM Settings</button>
-                            <button class="btn btn-secondary sim-mode-btn" id="simulationModeBtn">
-                                <span class="sim-mode-btn-title">MODE</span>
-                                <span class="sim-mode-btn-value" id="simulationModeValue">DL mode</span>
-                            </button>
+                            <button class="btn btn-secondary" id="simulationSettingsBtn" type="button">SIM Settings</button>
                             <div class="sim-spv-controls" aria-label="Speed vector controls">
                                 <button class="btn btn-secondary sim-spv-step" id="spvMinusBtn">-</button>
                                 <button class="btn btn-secondary sim-spv-toggle" id="spvToggleBtn">
@@ -917,9 +921,9 @@
                                 </button>
                                 <button class="btn btn-secondary sim-spv-step" id="spvPlusBtn">+</button>
                             </div>
-                            <button class="btn btn-secondary sim-round-btn" id="rewindSimulationBtn">RR</button>
+                            <button type="button" class="btn btn-secondary sim-tri-btn sim-tri-rr" id="rewindSimulationBtn" title="Rewind">RR</button>
                             <button class="btn btn-secondary" id="pauseSimulationBtn">Pause</button>
-                            <button class="btn btn-secondary sim-round-btn" id="fastForwardSimulationBtn">FF</button>
+                            <button type="button" class="btn btn-secondary sim-tri-btn sim-tri-ff" id="fastForwardSimulationBtn" title="Fast forward">FF</button>
                             <button class="btn btn-secondary" id="stopSimulationBtn">Stop</button>
                         </div>
                     </div>
@@ -952,7 +956,6 @@
                 </div>
             </div>
         </div>
-    </div>
 
     <!-- Stop Simulation Confirm Modal -->
     <div id="stopSimulationConfirmModal" class="modal">
@@ -969,25 +972,6 @@
             <div class="modal-footer">
                 <button class="btn btn-danger" id="confirmStopSimulationBtn">STOP</button>
                 <button class="btn btn-secondary" id="cancelStopSimulationBtn">Cancel</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Simulation Mode Modal -->
-    <div id="simulationModeModal" class="modal">
-        <div class="modal-content modal-small">
-            <div class="modal-header">
-                <h2>Mode of operation</h2>
-                <button class="modal-close" id="closeSimulationModeBtn">&times;</button>
-            </div>
-            <div class="modal-body">
-                <div class="hint-text" style="margin-bottom: 0.75rem;">
-                    Select a mode for this simulation run. This resets to <b>DL mode</b> when you start a new simulation.
-                </div>
-                <div id="simulationModeOptions" class="sim-mode-options"></div>
-            </div>
-            <div class="modal-footer">
-                <button class="btn btn-secondary" id="closeSimulationModeFooterBtn">Close</button>
             </div>
         </div>
     </div>
@@ -1037,7 +1021,7 @@
                 </div>
                 <div class="form-group">
                     <label class="form-label">Aircraft label</label>
-                    <button class="btn btn-secondary" id="openSimulationLabelEditorBtn">Edit Label</button>
+                    <button type="button" class="btn btn-secondary sim-settings-subpanel-btn" id="openSimulationLabelEditorBtn">Edit Label</button>
                     <div class="hint-text">Edit what appears in the aircraft label (5 rows / 5 lines).</div>
                 </div>
                 <div class="form-group">
@@ -1108,20 +1092,24 @@
                 </div>
                 <div class="form-group">
                     <label class="form-label">STCA</label>
-                    <button class="btn btn-secondary" id="openStcaParametersBtn">STCA Parameters</button>
+                    <button type="button" class="btn btn-secondary sim-settings-subpanel-btn" id="openStcaParametersBtn">STCA Parameters</button>
                     <div class="hint-text">Short Term Conflict Alert parameters.</div>
                 </div>
                 <div class="form-group">
                     <label class="form-label">Flight Status (FST)</label>
-                    <button class="btn btn-secondary" id="openFlightStatusColorsBtn">Flight Status Colors</button>
+                    <button type="button" class="btn btn-secondary sim-settings-subpanel-btn" id="openFlightStatusColorsBtn">Flight Status Colors</button>
                     <div class="hint-text">Primary and secondary colors for each flight status category (for future use).</div>
                 </div>
             </div>
-            <div class="modal-footer">
-                <button class="btn btn-primary" id="saveSimulationSettingsBtn">Save</button>
-                <button class="btn btn-secondary" id="resetSimulationSettingsBtn">Reset</button>
-                <button class="btn btn-secondary" id="loadAllSimSettingsBtn">Load all settings</button>
-                <button class="btn btn-secondary" id="saveAllSimSettingsBtn">Save all settings</button>
+            <div class="modal-footer sim-settings-footer">
+                <div class="sim-settings-footer-row">
+                    <button type="button" class="sim-settings-footer-btn sim-settings-footer-btn-save" id="saveSimulationSettingsBtn">Save</button>
+                    <button type="button" class="sim-settings-footer-btn sim-settings-footer-btn-outline" id="resetSimulationSettingsBtn">Reset</button>
+                </div>
+                <div class="sim-settings-footer-row">
+                    <button type="button" class="sim-settings-footer-btn sim-settings-footer-btn-outline" id="loadAllSimSettingsBtn">Load all settings</button>
+                    <button type="button" class="sim-settings-footer-btn sim-settings-footer-btn-outline" id="saveAllSimSettingsBtn">Save all settings</button>
+                </div>
             </div>
         </div>
     </div>
@@ -1162,13 +1150,13 @@
                 </div>
                 <div class="form-group">
                     <label class="form-label">Custom areas</label>
-                    <button class="btn btn-secondary" id="stcaCustomAreasBtn">Custom areas</button>
+                    <button type="button" class="btn btn-secondary stca-parameters-compact-btn" id="stcaCustomAreasBtn">Custom areas</button>
                     <div class="hint-text">Define custom STCA areas (future development).</div>
                 </div>
             </div>
-            <div class="modal-footer">
-                <button class="btn btn-primary" id="saveStcaParametersBtn">Save</button>
-                <button class="btn btn-secondary" id="closeStcaParametersFooterBtn">Close</button>
+            <div class="modal-footer stca-parameters-footer">
+                <button type="button" class="btn btn-primary stca-parameters-compact-btn" id="saveStcaParametersBtn">Save</button>
+                <button type="button" class="btn btn-secondary stca-parameters-compact-btn" id="closeStcaParametersFooterBtn">Close</button>
             </div>
         </div>
     </div>
@@ -1300,7 +1288,7 @@
 
     <!-- Simulation Label Editor Modal -->
     <div id="simulationLabelEditorModal" class="modal">
-        <div class="modal-content modal-large">
+        <div class="modal-content modal-large sim-label-editor-modal">
             <div class="modal-header">
                 <h2>Aircraft Label Editor</h2>
                 <button class="modal-close" id="closeSimulationLabelEditorBtn">&times;</button>
@@ -1317,11 +1305,6 @@
                         <label class="form-label" for="labelSetupName">Name</label>
                         <input id="labelSetupName" type="text" class="form-input" placeholder="e.g., Default Radar Label" />
                     </div>
-                </div>
-
-                <div class="sim-label-setup-actions">
-                    <button class="btn btn-primary" id="saveLabelSetupBtn">Save setup</button>
-                    <button class="btn btn-danger" id="deleteLabelSetupBtn" disabled>Delete setup</button>
                 </div>
 
                 <div class="sim-label-grid-wrap">
@@ -1435,8 +1418,9 @@
                 </div>
                 <div class="hint-text">Pick what each of the 5 rows shows. Empty rows are hidden.</div>
             </div>
-            <div class="modal-footer">
-                <button class="btn btn-secondary" id="closeSimulationLabelEditorFooterBtn">Close</button>
+            <div class="modal-footer sim-label-editor-footer">
+                <button type="button" class="btn btn-primary" id="saveLabelSetupBtn">Save setup</button>
+                <button type="button" class="btn btn-danger" id="deleteLabelSetupBtn" disabled>Delete setup</button>
             </div>
         </div>
     </div>
@@ -1731,6 +1715,8 @@
                 </div>
             </div>
         </div>
+    </div>
+
     </div>
 
     <!-- Add Waypoint Modal -->

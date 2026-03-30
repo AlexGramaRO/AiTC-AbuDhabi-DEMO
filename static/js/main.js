@@ -82,6 +82,9 @@ function closeModal(modalId) {
     if (modal) {
         // Simulation cleanup if closed by any means (stop button or outside click)
         if (modalId === 'simulationModal') {
+            try {
+                modal.querySelectorAll(':scope > .modal').forEach((el) => el.classList.remove('active'));
+            } catch (e) {}
             try { stopSimulationClock(true); } catch (e) {}
             try { setSimulationPaused(false); } catch (e) {}
             try { hideSimulationAlvPicker(); } catch (e) {}
@@ -2693,7 +2696,7 @@ const SIM_OPERATION_MODES = [
         description: 'In EXE + PLN +AI PP the Executive Controller sends commands using voice and the Artificial Inteligence Pseudo-Pilot takes action and reply using Text-to-Speech, while assisted by another person in the role of the Planner'
     }
 ];
-/** Hosted (multiplayer) sessions are always DL; host has full control. Single-user can pick any mode. */
+/** Hosted (multiplayer) sessions are always DL; host has full control. Single-user demo: DL only (other modes shown disabled). */
 /** Host PUT /state and joiner GET poll interval (ms). Keep ≥250–500 on small hosts (Railway): 50ms overloads CPU/SQLite with large JSON. */
 const MULTIPLAYER_STATE_SYNC_INTERVAL_MS = 500;
 const HOST_SESSION_ALLOWED_MODE_IDS = ['DL'];
@@ -3379,63 +3382,51 @@ function getSimulationOperationMode() {
 }
 
 function updateSimulationOperationModeUi() {
-    const el = document.getElementById('simulationModeValue');
-    if (!el) return;
-    el.textContent = getSimulationOperationMode().label;
     updateSimulationTtsUi();
 }
 
-function renderSimulationOperationModeOptions() {
-    const wrap = document.getElementById('simulationModeOptions');
-    if (!wrap) return;
-    wrap.innerHTML = '';
-    SIM_OPERATION_MODES.forEach(m => {
-        const item = document.createElement('div');
-        item.className = 'sim-mode-option' + (m.id === simulationOperationModeId ? ' active' : '');
-        item.dataset.modeId = m.id;
-        item.innerHTML = `
-            <div class="sim-mode-option-title">${m.label}</div>
-            <div class="sim-mode-option-desc">${m.description}</div>
-        `;
-        item.addEventListener('click', () => {
-            simulationOperationModeId = m.id;
-            updateSimulationOperationModeUi();
-            renderSimulationOperationModeOptions();
-            if (simulationOperationModeId !== 'DL') {
-                try { hideSimulationAlvPicker(); } catch (e) {}
-                try { hideSimulationXlvPicker(); } catch (e) {}
-                // TTS is DL-only for now
-                simulationSettings.ttsEnabled = false;
-                try { if (isSimulationTtsSupported()) window.speechSynthesis.cancel(); } catch (e) {}
-            }
-            closeModal('simulationModeModal');
-        });
-        wrap.appendChild(item);
-    });
-}
-
 // Render mode options into a container (for run-type Host/Single). allowedModeIds optional: if set, only those modes are listed (e.g. host = DL only).
-function renderSimulationModeOptionsInContainer(containerId, selectedModeId, onSelect, allowedModeIds = null) {
+// options.singleUserDemo: list all modes; only DL is selectable; others are styled disabled with demo tag.
+function renderSimulationModeOptionsInContainer(containerId, selectedModeId, onSelect, allowedModeIds = null, options = null) {
     const wrap = document.getElementById(containerId);
     if (!wrap) return;
     wrap.innerHTML = '';
+    const opts = options && typeof options === 'object' ? options : {};
+    const singleUserDemo = !!opts.singleUserDemo;
     const currentMode = selectedModeId || simulationOperationModeId;
-    const modes = (Array.isArray(allowedModeIds) && allowedModeIds.length)
-        ? SIM_OPERATION_MODES.filter(m => allowedModeIds.includes(m.id))
-        : SIM_OPERATION_MODES;
+    let modes;
+    if (singleUserDemo) {
+        modes = SIM_OPERATION_MODES;
+    } else if (Array.isArray(allowedModeIds) && allowedModeIds.length) {
+        modes = SIM_OPERATION_MODES.filter(m => allowedModeIds.includes(m.id));
+    } else {
+        modes = SIM_OPERATION_MODES;
+    }
     modes.forEach(m => {
         const item = document.createElement('div');
-        item.className = 'sim-mode-option' + (m.id === currentMode ? ' active' : '');
-        item.dataset.modeId = m.id;
+        const isDisabled = singleUserDemo && m.id !== 'DL';
+        if (isDisabled) {
+            item.className = 'sim-mode-option sim-mode-option-disabled';
+            item.dataset.modeId = m.id;
+            item.setAttribute('aria-disabled', 'true');
+        } else {
+            item.className = 'sim-mode-option' + (m.id === currentMode ? ' active' : '');
+            item.dataset.modeId = m.id;
+        }
+        const titleHtml = escapeHtml(m.label) + (isDisabled
+            ? ' <span class="sim-mode-option-demo-tag">(NOT AVAILABLE IN DEMO MODE)</span>'
+            : '');
         item.innerHTML = `
-            <div class="sim-mode-option-title">${m.label}</div>
-            <div class="sim-mode-option-desc">${m.description}</div>
+            <div class="sim-mode-option-title">${titleHtml}</div>
+            <div class="sim-mode-option-desc">${escapeHtml(m.description)}</div>
         `;
-        item.addEventListener('click', () => {
-            if (onSelect) onSelect(m.id);
-            wrap.querySelectorAll('.sim-mode-option').forEach(el => el.classList.remove('active'));
-            item.classList.add('active');
-        });
+        if (!isDisabled) {
+            item.addEventListener('click', () => {
+                if (onSelect) onSelect(m.id);
+                wrap.querySelectorAll('.sim-mode-option:not(.sim-mode-option-disabled)').forEach(el => el.classList.remove('active'));
+                item.classList.add('active');
+            });
+        }
         wrap.appendChild(item);
     });
 }
@@ -3479,7 +3470,14 @@ function showRunTypeStep(stepId) {
         runTypeFetchSessions();
     } else if (stepId === 'runTypeStepSingle') {
         document.getElementById('runTypeModalTitle').textContent = 'Single User';
-        renderSimulationModeOptionsInContainer('runTypeSingleModeOptions', simulationOperationModeId, (modeId) => { runTypeSingleSelectedMode = modeId; });
+        runTypeSingleSelectedMode = 'DL';
+        renderSimulationModeOptionsInContainer(
+            'runTypeSingleModeOptions',
+            'DL',
+            (modeId) => { runTypeSingleSelectedMode = modeId; },
+            null,
+            { singleUserDemo: true }
+        );
     }
 }
 
@@ -5648,7 +5646,7 @@ function syncSimulationLabelEditorControlsFromState() {
         const c = parseInt(inp.dataset.col, 10);
         const cell = layout?.[r]?.[c] || { field: '', freeText: '' };
         inp.value = cell.freeText || '';
-        inp.style.display = (cell.field === 'FREE_TEXT') ? 'block' : 'none';
+        inp.style.display = 'none';
     });
 }
 
@@ -5662,7 +5660,7 @@ function applySimulationLabelEditorControlsToState() {
             const field = (sel?.value || '').toString();
             const freeText = (inp?.value || '').toString();
             row.push({ field, freeText });
-            if (inp) inp.style.display = (field === 'FREE_TEXT') ? 'block' : 'none';
+            if (inp) inp.style.display = 'none';
         }
         layout.push(row);
     }
@@ -8769,9 +8767,25 @@ function calculateSimulationAspectRatio() {
     
     const latRange = Math.max(maxRelLat - minRelLat, 0.01);
     const lonRange = Math.max(maxRelLon - minRelLon, 0.01);
-    
-    // Aspect ratio: width/height = lonRange/latRange
-    simulationAspectRatio = lonRange / latRange;
+
+    let refLatDeg = null;
+    if (simCentreWaypoint && isFinite(simCentreWaypoint.latitude)) refLatDeg = simCentreWaypoint.latitude;
+    else {
+        let sum = 0;
+        let n = 0;
+        validWaypoints.forEach((wp) => {
+            if (isFinite(wp.latitude)) {
+                sum += wp.latitude;
+                n++;
+            }
+        });
+        if (n > 0) refLatDeg = sum / n;
+    }
+    const cosLat = refLatDeg != null && isFinite(refLatDeg) ? Math.cos((refLatDeg * Math.PI) / 180) : 1;
+    const safeCos = isFinite(cosLat) && Math.abs(cosLat) > 1e-10 ? cosLat : 1;
+
+    // Aspect ratio in distance-like units (scale lon by cos φ₀)
+    simulationAspectRatio = (lonRange * safeCos) / latRange;
     
     // Ensure aspect ratio is finite
     if (!isFinite(simulationAspectRatio) || simulationAspectRatio <= 0) {
@@ -8866,7 +8880,9 @@ function autoFitSimulationZoom() {
         const containerWidth = simulationCanvas.width;
         const containerHeight = simulationCanvas.height;
         const padding = 50;
-        const zoomX = (containerWidth - padding * 2) / lonRange;
+        const cosLat = Math.cos((centerLat * Math.PI) / 180);
+        const safeCos = isFinite(cosLat) && Math.abs(cosLat) > 1e-10 ? cosLat : 1;
+        const zoomX = (containerWidth - padding * 2) / (lonRange * safeCos);
         const zoomY = (containerHeight - padding * 2) / latRange;
         simulationZoomLevel = Math.min(zoomX, zoomY);
         
@@ -8896,7 +8912,11 @@ function autoFitSimulationZoom() {
     const padding = 50;
     const latRange = Math.max(maxRelLat - minRelLat, 0.01);
     const lonRange = Math.max(maxRelLon - minRelLon, 0.01);
-    
+
+    const refLatDeg = isFinite(simCentreWaypoint.latitude) ? simCentreWaypoint.latitude : 0;
+    const cosLat = Math.cos((refLatDeg * Math.PI) / 180);
+    const safeCos = isFinite(cosLat) && Math.abs(cosLat) > 1e-10 ? cosLat : 1;
+
     // Get container dimensions
     const containerWidth = simulationCanvas.width;
     const containerHeight = simulationCanvas.height;
@@ -8904,7 +8924,7 @@ function autoFitSimulationZoom() {
     
     // Calculate zoom to maintain geographic aspect ratio while filling container
     // Canvas always fills container, zoom adjusts to show more/less content while maintaining aspect ratio
-    const zoomX = (containerWidth - padding * 2) / lonRange;
+    const zoomX = (containerWidth - padding * 2) / (lonRange * safeCos);
     const zoomY = (containerHeight - padding * 2) / latRange;
     
     if (simulationAspectRatio && isFinite(simulationAspectRatio)) {
@@ -9034,13 +9054,14 @@ function setupSimulationCanvasInteractions() {
             
             const simOriginX = simulationCanvas.width / 2;
             const simOriginY = simulationCanvas.height / 2;
-            
-            const worldX = (centerX - simOriginX - simulationPanX) / simulationZoomLevel;
+            const lonScale = getSimulationLonCosScale();
+
+            const worldX = (centerX - simOriginX - simulationPanX) / (simulationZoomLevel * lonScale);
             const worldY = -(centerY - simOriginY - simulationPanY) / simulationZoomLevel;
             
             simulationZoomLevel = newZoom;
             
-            simulationPanX = centerX - simOriginX - worldX * simulationZoomLevel;
+            simulationPanX = centerX - simOriginX - worldX * simulationZoomLevel * lonScale;
             simulationPanY = centerY - simOriginY + worldY * simulationZoomLevel;
             
             drawSimulationCanvas();
@@ -9085,7 +9106,8 @@ function setupSimulationCanvasInteractions() {
                         const simOriginY = simulationCanvas.height / 2;
                         const effectiveOriginX = simOriginX + simulationPanX;
                         const effectiveOriginY = simOriginY + simulationPanY;
-                        const relLon = (clickX - effectiveOriginX) / simulationZoomLevel;
+                        const lonScale = getSimulationLonCosScale();
+                        const relLon = (clickX - effectiveOriginX) / (simulationZoomLevel * lonScale);
                         const relLat = -(clickY - effectiveOriginY) / simulationZoomLevel;
                         let lat = relLat;
                         let lon = relLon;
@@ -9662,8 +9684,9 @@ function setupSimulationCanvasInteractions() {
                 const simOriginY = simulationCanvas.height / 2;
                 const effectiveOriginX = simOriginX + simulationPanX;
                 const effectiveOriginY = simOriginY + simulationPanY;
-                
-                const relLon = (x - effectiveOriginX) / simulationZoomLevel;
+                const lonScale = getSimulationLonCosScale();
+
+                const relLon = (x - effectiveOriginX) / (simulationZoomLevel * lonScale);
                 const relLat = -(y - effectiveOriginY) / simulationZoomLevel;
                 
                 let lat = relLat;
@@ -9935,8 +9958,9 @@ function setupSimulationCanvasInteractions() {
                 const simOriginY = simulationCanvas.height / 2;
                 const effectiveOriginX = simOriginX + simulationPanX;
                 const effectiveOriginY = simOriginY + simulationPanY;
-                
-                const relLon = (x - effectiveOriginX) / simulationZoomLevel;
+                const lonScale = getSimulationLonCosScale();
+
+                const relLon = (x - effectiveOriginX) / (simulationZoomLevel * lonScale);
                 const relLat = -(y - effectiveOriginY) / simulationZoomLevel;
                 
                 let lat = relLat;
@@ -10091,6 +10115,31 @@ function calculateNauticalMiles(lat1, lon1, lat2, lon2) {
     return isFinite(distance) ? distance : 0;
 }
 
+/** cos(refLat) for equirectangular X: lon × cos φ₀ so east–west and north–south NM match on screen near CENTRE. */
+function getSimulationLonCosScale() {
+    const wps = window.simulationData?.waypoints;
+    if (!Array.isArray(wps) || wps.length === 0) return 1;
+    const centre = wps.find((wp) => isCenterWaypointName(wp?.name));
+    let refLat = null;
+    if (centre && isFinite(centre.latitude)) refLat = centre.latitude;
+    else {
+        let sum = 0;
+        let n = 0;
+        for (let i = 0; i < wps.length; i++) {
+            const wp = wps[i];
+            if (wp && isFinite(wp.latitude)) {
+                sum += wp.latitude;
+                n++;
+            }
+        }
+        if (n > 0) refLat = sum / n;
+    }
+    if (refLat == null || !isFinite(refLat)) return 1;
+    const c = Math.cos((refLat * Math.PI) / 180);
+    if (!isFinite(c) || Math.abs(c) < 1e-10) return 1;
+    return c;
+}
+
 // Simulation canvas: screen (canvas) coords to lat/lon
 function simulationScreenToLatLon(screenX, screenY) {
     if (!simulationCanvas || !window.simulationData) return null;
@@ -10100,7 +10149,8 @@ function simulationScreenToLatLon(screenX, screenY) {
     const simOriginY = simulationCanvas.height / 2;
     const effectiveOriginX = simOriginX + simulationPanX;
     const effectiveOriginY = simOriginY + simulationPanY;
-    const relLon = (screenX - effectiveOriginX) / simulationZoomLevel;
+    const lonScale = getSimulationLonCosScale();
+    const relLon = (screenX - effectiveOriginX) / (simulationZoomLevel * lonScale);
     const relLat = -(screenY - effectiveOriginY) / simulationZoomLevel;
     let lat = relLat;
     let lon = relLon;
@@ -10126,7 +10176,8 @@ function simulationLatLonToScreen(lat, lon) {
         rLon = lon - simCentreWaypoint.longitude;
         rLat = lat - simCentreWaypoint.latitude;
     }
-    const x = effectiveOriginX + rLon * simulationZoomLevel;
+    const lonScale = getSimulationLonCosScale();
+    const x = effectiveOriginX + rLon * simulationZoomLevel * lonScale;
     const y = effectiveOriginY - rLat * simulationZoomLevel;
     return isFinite(x) && isFinite(y) ? { x, y } : null;
 }
@@ -10621,6 +10672,8 @@ function drawSimulationCanvas() {
         if (!isFinite(effectiveOriginX) || !isFinite(effectiveOriginY)) {
             return;
         }
+
+        const simLonScale = getSimulationLonCosScale();
         
         // Draw latitude/longitude lines (grid) if enabled (simulation-only)
         if (simulationMap.latLonLines.enabled) {
@@ -10637,9 +10690,9 @@ function drawSimulationCanvas() {
                 refLat = simCentreWaypoint.latitude;
             }
             
-            const topLeftRelLon = (0 - effectiveOriginX) / simulationZoomLevel;
+            const topLeftRelLon = (0 - effectiveOriginX) / (simulationZoomLevel * simLonScale);
             const topLeftRelLat = -(0 - effectiveOriginY) / simulationZoomLevel;
-            const bottomRightRelLon = (simulationCanvas.width - effectiveOriginX) / simulationZoomLevel;
+            const bottomRightRelLon = (simulationCanvas.width - effectiveOriginX) / (simulationZoomLevel * simLonScale);
             const bottomRightRelLat = -(simulationCanvas.height - effectiveOriginY) / simulationZoomLevel;
             
             const lonMin = refLon + Math.min(topLeftRelLon, bottomRightRelLon);
@@ -10658,7 +10711,7 @@ function drawSimulationCanvas() {
             // Vertical lines (longitude)
             for (let lon = startLon; lon <= endLon; lon += gridIntervalDegrees) {
                 const relLon = lon - refLon;
-                const x = effectiveOriginX + relLon * simulationZoomLevel;
+                const x = effectiveOriginX + relLon * simulationZoomLevel * simLonScale;
                 
                 if (x >= -10 && x <= simulationCanvas.width + 10) {
                     simulationCtx.beginPath();
@@ -10745,7 +10798,7 @@ function drawSimulationCanvas() {
                     relLat = point.latitude - simCentreWaypoint.latitude;
                 }
                 
-                const x = effectiveOriginX + relLon * simulationZoomLevel;
+                const x = effectiveOriginX + relLon * simulationZoomLevel * simLonScale;
                 const y = effectiveOriginY - relLat * simulationZoomLevel;
                 
                 if (isNaN(x) || isNaN(y) || !isFinite(x) || !isFinite(y)) return;
@@ -10770,7 +10823,7 @@ function drawSimulationCanvas() {
                     relLat = firstPointData.latitude - simCentreWaypoint.latitude;
                 }
                 
-                const x = effectiveOriginX + relLon * simulationZoomLevel;
+                const x = effectiveOriginX + relLon * simulationZoomLevel * simLonScale;
                 const y = effectiveOriginY - relLat * simulationZoomLevel;
                 
                 if (isFinite(x) && isFinite(y)) {
@@ -10814,7 +10867,7 @@ function drawSimulationCanvas() {
                     relLat = waypoint.latitude - simCentreWaypoint.latitude;
                 }
                 
-                const x = effectiveOriginX + relLon * simulationZoomLevel;
+                const x = effectiveOriginX + relLon * simulationZoomLevel * simLonScale;
                 const y = effectiveOriginY - relLat * simulationZoomLevel;
                 
                 if (isNaN(x) || isNaN(y) || !isFinite(x) || !isFinite(y)) return;
@@ -10856,7 +10909,7 @@ function drawSimulationCanvas() {
             // Calculate screen coordinates
             // effectiveOriginX/Y is the canvas center + pan offset
             // For CENTRE waypoint (relLon=0, relLat=0), this should be at canvas center when panX=0, panY=0
-            const x = effectiveOriginX + relLon * simulationZoomLevel;
+            const x = effectiveOriginX + relLon * simulationZoomLevel * simLonScale;
             const y = effectiveOriginY - relLat * simulationZoomLevel; // Negative because Y axis is flipped
             
             if (isNaN(x) || isNaN(y) || !isFinite(x) || !isFinite(y)) return;
@@ -10933,7 +10986,7 @@ function drawSimulationCanvas() {
                                 relLon = lon - simCentreWaypoint.longitude;
                                 relLat = lat - simCentreWaypoint.latitude;
                             }
-                            const x = effectiveOriginX + relLon * simulationZoomLevel;
+                            const x = effectiveOriginX + relLon * simulationZoomLevel * simLonScale;
                             const y = effectiveOriginY - relLat * simulationZoomLevel;
                             if (isFinite(x) && isFinite(y)) {
                                 const s = 6;
@@ -10964,9 +11017,9 @@ function drawSimulationCanvas() {
                             rbLon = bLon - simCentreWaypoint.longitude;
                             rbLat = bLat - simCentreWaypoint.latitude;
                         }
-                        const ax = effectiveOriginX + raLon * simulationZoomLevel;
+                        const ax = effectiveOriginX + raLon * simulationZoomLevel * simLonScale;
                         const ay = effectiveOriginY - raLat * simulationZoomLevel;
-                        const bx = effectiveOriginX + rbLon * simulationZoomLevel;
+                        const bx = effectiveOriginX + rbLon * simulationZoomLevel * simLonScale;
                         const by = effectiveOriginY - rbLat * simulationZoomLevel;
                         if (![ax, ay, bx, by].every(isFinite)) return;
 
@@ -12046,7 +12099,7 @@ function drawSimulationCanvas() {
                         prLon = prev.lon - simCentreWaypoint.longitude;
                         prLat = prev.lat - simCentreWaypoint.latitude;
                     }
-                    const px = effectiveOriginX + prLon * simulationZoomLevel;
+                    const px = effectiveOriginX + prLon * simulationZoomLevel * simLonScale;
                     const py = effectiveOriginY - prLat * simulationZoomLevel;
                     if (!isFinite(px) || !isFinite(py)) continue;
                     simulationCtx.beginPath();
@@ -12063,7 +12116,7 @@ function drawSimulationCanvas() {
                 relLat = state.lat - simCentreWaypoint.latitude;
             }
 
-            const x = effectiveOriginX + relLon * simulationZoomLevel;
+            const x = effectiveOriginX + relLon * simulationZoomLevel * simLonScale;
             const y = effectiveOriginY - relLat * simulationZoomLevel;
             if (!isFinite(x) || !isFinite(y)) return;
 
@@ -12097,7 +12150,7 @@ function drawSimulationCanvas() {
                         tvLon = target.lon - simCentreWaypoint.longitude;
                         tvLat = target.lat - simCentreWaypoint.latitude;
                     }
-                    const tx = effectiveOriginX + tvLon * simulationZoomLevel;
+                    const tx = effectiveOriginX + tvLon * simulationZoomLevel * simLonScale;
                     const ty = effectiveOriginY - tvLat * simulationZoomLevel;
                     if (isFinite(tx) && isFinite(ty)) {
                         simulationCtx.strokeStyle = hexToRgba(acColor, 0.85);
@@ -12184,7 +12237,7 @@ function drawSimulationCanvas() {
                             rLon = p.lon - simCentreWaypoint.longitude;
                             rLat = p.lat - simCentreWaypoint.latitude;
                         }
-                        const px = effectiveOriginX + rLon * simulationZoomLevel;
+                        const px = effectiveOriginX + rLon * simulationZoomLevel * simLonScale;
                         const py = effectiveOriginY - rLat * simulationZoomLevel;
                         if (!isFinite(px) || !isFinite(py)) continue;
                         drawPts.push({ lat: p.lat, lon: p.lon, x: px, y: py });
@@ -12215,7 +12268,7 @@ function drawSimulationCanvas() {
                                 rLat = lat - simCentreWaypoint.latitude;
                             }
                             return {
-                                x: effectiveOriginX + rLon * simulationZoomLevel,
+                                x: effectiveOriginX + rLon * simulationZoomLevel * simLonScale,
                                 y: effectiveOriginY - rLat * simulationZoomLevel
                             };
                         };
@@ -12319,7 +12372,7 @@ function drawSimulationCanvas() {
                                 rLon = p.lon - simCentreWaypoint.longitude;
                                 rLat = p.lat - simCentreWaypoint.latitude;
                             }
-                            const px = effectiveOriginX + rLon * simulationZoomLevel;
+                            const px = effectiveOriginX + rLon * simulationZoomLevel * simLonScale;
                             const py = effectiveOriginY - rLat * simulationZoomLevel;
                             if (!isFinite(px) || !isFinite(py)) continue;
 
@@ -12640,9 +12693,9 @@ function drawSimulationCanvas() {
                 endRelLat = eLL.lat - simCentreWaypoint.latitude;
             }
             
-            const startX = effectiveOriginX + startRelLon * simulationZoomLevel;
+            const startX = effectiveOriginX + startRelLon * simulationZoomLevel * simLonScale;
             const startY = effectiveOriginY - startRelLat * simulationZoomLevel;
-            const endX = effectiveOriginX + endRelLon * simulationZoomLevel;
+            const endX = effectiveOriginX + endRelLon * simulationZoomLevel * simLonScale;
             const endY = effectiveOriginY - endRelLat * simulationZoomLevel;
             
             if (!isFinite(startX) || !isFinite(startY) || !isFinite(endX) || !isFinite(endY)) return;
@@ -12730,7 +12783,7 @@ function drawSimulationCanvas() {
                 startRelLat = sLL.lat - simCentreWaypoint.latitude;
             }
             
-            const startX = effectiveOriginX + startRelLon * simulationZoomLevel;
+            const startX = effectiveOriginX + startRelLon * simulationZoomLevel * simLonScale;
             const startY = effectiveOriginY - startRelLat * simulationZoomLevel;
             let endX = measureCurrentMousePos.x;
             let endY = measureCurrentMousePos.y;
@@ -12749,7 +12802,7 @@ function drawSimulationCanvas() {
                         endRelLon = eLL.lon - simCentreWaypoint.longitude;
                         endRelLat = eLL.lat - simCentreWaypoint.latitude;
                     }
-                    endX = effectiveOriginX + endRelLon * simulationZoomLevel;
+                    endX = effectiveOriginX + endRelLon * simulationZoomLevel * simLonScale;
                     endY = effectiveOriginY - endRelLat * simulationZoomLevel;
                 }
             }
@@ -12757,7 +12810,7 @@ function drawSimulationCanvas() {
             if (isFinite(startX) && isFinite(startY) && isFinite(endX) && isFinite(endY)) {
                 // Convert end screen coordinates to geographic coordinates (if not hooked to aircraft)
                 if (endLat == null || endLon == null) {
-                    const endRelLon = (endX - effectiveOriginX) / simulationZoomLevel;
+                    const endRelLon = (endX - effectiveOriginX) / (simulationZoomLevel * simLonScale);
                     const endRelLat = -(endY - effectiveOriginY) / simulationZoomLevel;
                     endLat = endRelLat;
                     endLon = endRelLon;
@@ -12840,7 +12893,7 @@ function drawSimulationCanvas() {
                         const simOriginY = simulationCanvas.height / 2;
                         const effectiveOriginX = simOriginX + simulationPanX;
                         const effectiveOriginY = simOriginY + simulationPanY;
-                        const relLon = (mx - effectiveOriginX) / simulationZoomLevel;
+                        const relLon = (mx - effectiveOriginX) / (simulationZoomLevel * simLonScale);
                         const relLat = -(my - effectiveOriginY) / simulationZoomLevel;
                         let lat = relLat;
                         let lon = relLon;
@@ -15207,6 +15260,7 @@ document.addEventListener('DOMContentLoaded', async function() {
     // Main button references
     const settingsBtn = document.getElementById('settingsBtn');
     const startSimulationBtn = document.getElementById('startSimulationBtn');
+    const userManualDemoBtn = document.getElementById('userManualDemoBtn');
 
     // Modal references
     const settingsModal = document.getElementById('settingsModal');
@@ -15230,7 +15284,7 @@ document.addEventListener('DOMContentLoaded', async function() {
             });
             renderSectorsForSelection();
             // Update modal title
-            document.getElementById('selectExerciseTitle').textContent = 'Start Simulation - Select Exercise';
+            document.getElementById('selectExerciseTitle').textContent = 'Start Simulation';
             openModal('selectExerciseModal');
         });
     }
@@ -15256,6 +15310,13 @@ document.addEventListener('DOMContentLoaded', async function() {
             setTimeout(() => {
                 passwordInput.focus();
             }, 100);
+        });
+    }
+
+    if (userManualDemoBtn) {
+        userManualDemoBtn.addEventListener('click', function() {
+            const url = new URL('/manual', window.location.origin).href;
+            window.open(url, '_blank', 'noopener,noreferrer');
         });
     }
 
@@ -15298,7 +15359,6 @@ document.addEventListener('DOMContentLoaded', async function() {
     document.getElementById('closeStopSimulationConfirmBtn')?.addEventListener('click', () => closeModal('stopSimulationConfirmModal'));
     document.getElementById('closeSimulationSettingsBtn')?.addEventListener('click', () => closeModal('simulationSettingsModal'));
     document.getElementById('closeSimulationLabelEditorBtn')?.addEventListener('click', () => closeModal('simulationLabelEditorModal'));
-    document.getElementById('closeSimulationLabelEditorFooterBtn')?.addEventListener('click', () => closeModal('simulationLabelEditorModal'));
     document.getElementById('closeSimulationLabelAuthBtn')?.addEventListener('click', () => closeModal('simulationLabelAuthModal'));
     document.getElementById('closeAddWaypointBtn')?.addEventListener('click', () => closeModal('addWaypointModal'));
     document.getElementById('closeAirportsBtn')?.addEventListener('click', () => closeModal('airportsModal'));
@@ -16814,7 +16874,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         if (!labelEl || !btn) return;
         const el = document.fullscreenElement || document.webkitFullscreenElement;
         const isFull = (el && el.id === 'simulationModal');
-        labelEl.textContent = isFull ? 'Window' : 'Full';
+        labelEl.textContent = isFull ? 'Window' : 'Full Screen';
         btn.title = isFull ? 'Exit full screen (windowed)' : 'Full screen';
     }
     document.getElementById('simulationFullscreenBtn')?.addEventListener('click', function() {
@@ -16856,15 +16916,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         openModal('simulationColorsModal');
     });
 
-    // Simulation MODE picker (runtime only)
     updateSimulationOperationModeUi();
-    document.getElementById('simulationModeBtn')?.addEventListener('click', function() {
-        renderSimulationOperationModeOptions();
-        openModal('simulationModeModal');
-    });
-    const closeSimMode = () => closeModal('simulationModeModal');
-    document.getElementById('closeSimulationModeBtn')?.addEventListener('click', closeSimMode);
-    document.getElementById('closeSimulationModeFooterBtn')?.addEventListener('click', closeSimMode);
 
     const closeSimColors = () => closeModal('simulationColorsModal');
     document.getElementById('closeSimulationColorsBtn')?.addEventListener('click', closeSimColors);

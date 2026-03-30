@@ -31,13 +31,28 @@ body {
 
 @media (max-width: 900px) {
   .manual-layout { grid-template-columns: 1fr; }
-  .manual-nav { position: sticky; top: 0; z-index: 10; max-height: 40vh; overflow: auto; border-bottom: 1px solid var(--border); }
+  .manual-nav {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    max-height: min(50vh, 22rem);
+    overflow-y: auto;
+    border-bottom: 1px solid var(--border);
+    border-right: none;
+  }
 }
 
 .manual-nav {
   background: var(--panel);
   border-right: 1px solid var(--border);
   padding: 1.25rem 1rem 2rem;
+  position: sticky;
+  top: 0;
+  align-self: start;
+  max-height: 100vh;
+  overflow-y: auto;
+  z-index: 20;
+  overscroll-behavior: contain;
 }
 
 .manual-nav h1 {
