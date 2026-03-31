@@ -1265,6 +1265,20 @@ footer {
     color: #f5f7fa;
 }
 
+.form-group label.form-checkbox-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+}
+
+.form-checkbox {
+    width: auto;
+    margin: 0;
+    flex-shrink: 0;
+    accent-color: #4a90e2;
+}
+
 .form-input,
 .form-textarea,
 .form-select {

@@ -544,13 +544,21 @@
 
                     <div class="form-group form-row-2">
                         <div>
-                            <label for="flightDeparture">Departure</label>
+                            <label for="flightDeparture">ADEP (ICAO)</label>
                             <input type="text" id="flightDeparture" class="form-input" placeholder="OMAA" required>
                         </div>
                         <div>
                             <label for="flightDestination">Destination</label>
                             <input type="text" id="flightDestination" class="form-input" placeholder="OERK" required>
                         </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-checkbox-row">
+                            <input type="checkbox" id="flightDepartureProfile" class="form-checkbox">
+                            <span>Departure</span>
+                        </label>
+                        <small class="hint-text">When selected: start 160 IAS, accelerate toward 240 IAS until Mode-C FL100, then toward type speed for altitude. Cancelled if you set speed manually (IAS/Mach).</small>
                     </div>
 
                     <div class="form-group">

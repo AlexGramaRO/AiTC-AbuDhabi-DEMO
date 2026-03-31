@@ -1357,10 +1357,14 @@ function openAddFlightModal(editingFlightId = null) {
         document.getElementById('flightPEL').value = flight.pel ?? '';
         document.getElementById('flightALV').value = flight.alv ?? '';
         document.getElementById('flightRLV').value = flight.rlv ?? '';
+        const depP = document.getElementById('flightDepartureProfile');
+        if (depP) depP.checked = !!flight.departureProfile;
     } else {
         title.textContent = 'Add Flight';
         if (createBtn) createBtn.textContent = 'Create';
         delete form.dataset.editingFlightId;
+        const depP = document.getElementById('flightDepartureProfile');
+        if (depP) depP.checked = false;
     }
 
     // mark aircraft type selection as not-yet-validated until a selection click happens
@@ -1494,6 +1498,57 @@ function computeGroundSpeedKt(aircraftType, flightLevel) {
 
     const tas = ktasFromKias(kiasNorm, altFeet);
     return isFinite(tas) ? Math.round(tas) : null;
+}
+
+function moveTowardKtas(cur, target, maxDelta) {
+    if (!isFinite(cur) || !isFinite(target)) return cur;
+    if (Math.abs(target - cur) <= maxDelta) return target;
+    return cur + Math.sign(target - cur) * maxDelta;
+}
+
+/** Manual speed control overrides exercise “Departure” acceleration profile. */
+function departureProfileSpeedSuperseded(ac) {
+    if (!ac) return true;
+    if (ac.speedSelectedType && ac.speedSelectedValue != null) return true;
+    if (ac.speedChangeStartSimSec != null && ac.speedTargetKtas != null) return true;
+    return false;
+}
+
+/**
+ * Departure profile: below FL100, target IAS ramps 160→240 with altitude; at/above FL100, target KTAS from aircraft DB for current FL.
+ * Acceleration: 7 kt/s below 180 KIAS; 15 kt/s from 180–240 KIAS (Mode-C below FL100); 7 kt/s at/above FL100 to type speed.
+ */
+function applyDepartureProfileSpeedStep(ac, dtSimSec) {
+    const type = (ac.aircraftType || '').trim().toUpperCase();
+    const altFeet = Number(ac.modeCFeet);
+    if (!isFinite(altFeet)) return;
+    const h = Math.max(0, altFeet);
+    const dt = Math.max(0, dtSimSec || 0);
+    let cur = Number(ac.modeSTasKt);
+    if (!isFinite(cur)) {
+        const k = ktasFromKias(160, h);
+        cur = isFinite(k) ? k : 160;
+    }
+
+    const curKias = kiasFromKtas(cur, h);
+    let rateKtPerSec = 7;
+    if (h < 10000 && isFinite(curKias) && curKias >= 180 && curKias < 240) {
+        rateKtPerSec = 15;
+    }
+    const maxStep = Math.max(0.25, rateKtPerSec * dt);
+
+    if (h < 10000) {
+        const t = Math.min(1, h / 10000);
+        const targetIas = 160 + (240 - 160) * t;
+        const targetKtas = ktasFromKias(targetIas, h);
+        if (!isFinite(targetKtas)) return;
+        ac.modeSTasKt = moveTowardKtas(cur, targetKtas, maxStep);
+    } else {
+        const fl = Math.round(h / 100);
+        const targetGs = computeGroundSpeedKt(type, fl);
+        if (targetGs == null || !isFinite(targetGs)) return;
+        ac.modeSTasKt = moveTowardKtas(cur, Number(targetGs), maxStep);
+    }
 }
 
 function interpolateGreatCircle(lat1, lon1, lat2, lon2, f) {
@@ -2027,7 +2082,17 @@ function buildSimulationAircraftTracks(simData) {
         const initialAlv = Number.isFinite(parseInt(f?.alv, 10)) ? parseInt(f?.alv, 10) : 0;
         const initialPel = Number.isFinite(parseInt(f?.pel, 10)) ? parseInt(f?.pel, 10) : initialAlv;
         const initialGs = computeGroundSpeedKt((f?.aircraftType || '').trim().toUpperCase(), initialAlv);
-        const initialKtas = (initialGs != null && isFinite(initialGs)) ? initialGs : 300;
+        const initialAltFeet = initialAlv * 100;
+        const useDepartureProfile = !!f?.departureProfile;
+        let initialKtas = (initialGs != null && isFinite(initialGs)) ? initialGs : 300;
+        let initialPublishedGs = initialGs != null && isFinite(initialGs) ? Math.round(initialGs) : Math.round(initialKtas);
+        if (useDepartureProfile) {
+            const k160 = ktasFromKias(160, initialAltFeet);
+            if (k160 != null && isFinite(k160)) {
+                initialKtas = k160;
+                initialPublishedGs = Math.round(k160);
+            }
+        }
         // Schedule Mode-S update to PEL after 3–5 sim seconds (same as ALV picker input), then climb will start
         const pendingFl = (initialPel !== initialAlv) ? initialPel : null;
         const pendingAtSimSec = (pendingFl != null) ? spawn + (3 + Math.random() * 2) : null;
@@ -2062,7 +2127,8 @@ function buildSimulationAircraftTracks(simData) {
             // Runtime speed state (Mode-S speed)
             modeSTasKt: initialKtas,
             publishedModeSTasKt: initialKtas,
-            publishedLabelGsKt: initialGs != null && isFinite(initialGs) ? Math.round(initialGs) : Math.round(initialKtas),
+            publishedLabelGsKt: initialPublishedGs,
+            departureProfileActive: useDepartureProfile,
             speedReadoutMode: 'IAS', // 'IAS' | 'MACH' | 'SELECTED'
             speedSelectedType: null, // 'IAS' | 'MACH'
             speedSelectedValue: null, // number
@@ -3096,6 +3162,7 @@ function applyHostAlvLevelCommandFromPp(ac, targetFl, opts = {}) {
  */
 function applySimulationSpeedSelectionToAircraft(ac, speedType, rawValue, opts = {}) {
     if (!ac || simulationOperationModeId !== 'DL') return;
+    try { ac.departureProfileActive = false; } catch (e) {}
     const playTts = opts.playTts !== false;
     const st = String(speedType || '').toUpperCase();
     if (st !== 'IAS' && st !== 'MACH') return;
@@ -6228,6 +6295,17 @@ function updateSimulationAircraftSpeeds(dtSimSec) {
         if (!ac) return;
         const spawn = parseInt(ac.spawnTimeSec, 10) || 0;
         if (simTimeSec < spawn) return;
+
+        if (ac.departureProfileActive && departureProfileSpeedSuperseded(ac)) {
+            try { ac.departureProfileActive = false; } catch (e) {}
+        }
+
+        if (ac.departureProfileActive) {
+            try {
+                applyDepartureProfileSpeedStep(ac, dtSimSec);
+            } catch (e) {}
+            return;
+        }
 
         // If a commanded IAS/MACH is active, the *maintained value* is IAS or Mach, not TAS.
         // Therefore the TAS (and GS in this sim: no wind) should vary with altitude during climb/descent.
@@ -9794,6 +9872,29 @@ function setupSimulationCanvasInteractions() {
                 }
             }
 
+            // Middle-click on aircraft symbol only (not on label box): cycle label anchor clockwise (45° steps, same leader length)
+            {
+                const symHit = getAircraftAtScreenPoint(clickX, clickY);
+                if (symHit && symHit.aircraftId != null) {
+                    const boundsById = new Map(simulationAircraftLabelBounds.map((b) => [b.aircraftId, b]));
+                    const lb = boundsById.get(symHit.aircraftId);
+                    const onLabelRect =
+                        lb &&
+                        clickX >= lb.x &&
+                        clickX <= lb.x + lb.w &&
+                        clickY >= lb.y &&
+                        clickY <= lb.y + lb.h;
+                    if (!onLabelRect) {
+                        const ac = (window.simulationData.aircraft || []).find((a) => a && a.id === symHit.aircraftId);
+                        if (ac && !ac.hideLabel) {
+                            advanceSimulationLabelAnchorClockwise(ac);
+                            drawSimulationCanvas();
+                            return;
+                        }
+                    }
+                }
+            }
+
             // Middle-click deletes measurements ONLY when not interacting with a hovered label.
             // (In hover mode, middle-click is reserved for label inputs like callsign/trajectory.)
             const isClickOnAnyLabel = () => {
@@ -9855,13 +9956,17 @@ function setupSimulationCanvasInteractions() {
             if (b) {
                 const newLabelX = mx - simulationLabelDragAnchorX;
                 const newLabelY = my - simulationLabelDragAnchorY;
-                const dx = newLabelX - b.acX;
-                const dy = newLabelY - b.acY;
+                // Offsets are aircraft → label center (top-left of box + half size)
+                const cx = newLabelX + b.w / 2;
+                const cy = newLabelY + b.h / 2;
+                const dx = cx - b.acX;
+                const dy = cy - b.acY;
 
                 const ac = (window.simulationData.aircraft || []).find(a => a && a.id === simulationDraggingAircraftId);
                 if (ac) {
                     ac.labelOffsetX = dx;
                     ac.labelOffsetY = dy;
+                    ac.labelLeaderOffsetToCenter = true;
                 }
                 drawSimulationCanvas();
             }
@@ -10180,6 +10285,78 @@ function simulationLatLonToScreen(lat, lon) {
     const x = effectiveOriginX + rLon * simulationZoomLevel * lonScale;
     const y = effectiveOriginY - rLat * simulationZoomLevel;
     return isFinite(x) && isFinite(y) ? { x, y } : null;
+}
+
+/**
+ * Eight label directions: clockwise from screen-up (0°=up, 45°, …, 315°).
+ * Exact unit vectors — avoids Math.sin/cos float error at 90°/270° breaking atan2 recovery.
+ */
+const SIM_LABEL_ANCHOR_K = Math.SQRT1_2;
+const SIM_LABEL_ANCHOR_UX = [0, SIM_LABEL_ANCHOR_K, 1, SIM_LABEL_ANCHOR_K, 0, -SIM_LABEL_ANCHOR_K, -1, -SIM_LABEL_ANCHOR_K];
+const SIM_LABEL_ANCHOR_UY = [-1, -SIM_LABEL_ANCHOR_K, 0, SIM_LABEL_ANCHOR_K, 1, SIM_LABEL_ANCHOR_K, 0, -SIM_LABEL_ANCHOR_K];
+
+/** Smallest t in (0,1] where segment A→B meets the rectangle boundary (for A outside, B inside label). */
+function segmentFirstBoundaryT(ax, ay, bx, by, rx, ry, rw, rh) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    if (dx * dx + dy * dy < 1e-12) return null;
+    const x0 = rx;
+    const x1 = rx + rw;
+    const y0 = ry;
+    const y1 = ry + rh;
+    let tMin = Infinity;
+    const tryVert = (xv) => {
+        if (Math.abs(dx) < 1e-12) return;
+        const t = (xv - ax) / dx;
+        if (t < 1e-9 || t > 1) return;
+        const y = ay + t * dy;
+        if (y >= y0 - 1e-6 && y <= y1 + 1e-6) tMin = Math.min(tMin, t);
+    };
+    const tryHoriz = (yv) => {
+        if (Math.abs(dy) < 1e-12) return;
+        const t = (yv - ay) / dy;
+        if (t < 1e-9 || t > 1) return;
+        const x = ax + t * dx;
+        if (x >= x0 - 1e-6 && x <= x1 + 1e-6) tMin = Math.min(tMin, t);
+    };
+    tryVert(x0);
+    tryVert(x1);
+    tryHoriz(y0);
+    tryHoriz(y1);
+    if (!isFinite(tMin) || tMin > 1) return null;
+    return tMin;
+}
+
+function labelAnchorIndexFromOffset(dx, dy) {
+    const L = Math.hypot(dx, dy);
+    if (L < 1e-9) return 0;
+    const ux = dx / L;
+    const uy = dy / L;
+    let best = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < 8; i++) {
+        const d =
+            (ux - SIM_LABEL_ANCHOR_UX[i]) * (ux - SIM_LABEL_ANCHOR_UX[i]) +
+            (uy - SIM_LABEL_ANCHOR_UY[i]) * (uy - SIM_LABEL_ANCHOR_UY[i]);
+        if (d < bestD) {
+            bestD = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+function advanceSimulationLabelAnchorClockwise(ac) {
+    if (!ac) return;
+    const dx0 = Number.isFinite(ac.labelOffsetX) ? ac.labelOffsetX : 28;
+    const dy0 = Number.isFinite(ac.labelOffsetY) ? ac.labelOffsetY : -28;
+    // Offsets are aircraft → label center (after migration). Hypot = leader length.
+    const L = Math.max(Math.hypot(dx0, dy0), 1e-3);
+    const curIdx = labelAnchorIndexFromOffset(dx0, dy0);
+    const nextIdx = (curIdx + 1) % 8;
+    ac.labelOffsetX = L * SIM_LABEL_ANCHOR_UX[nextIdx];
+    ac.labelOffsetY = L * SIM_LABEL_ANCHOR_UY[nextIdx];
+    ac.labelLeaderOffsetToCenter = true;
 }
 
 function cancelDctPathMode() {
@@ -11155,12 +11332,6 @@ function drawSimulationCanvas() {
             });
         }
 
-        const closestPointOnRect = (ax, ay, rx, ry, rw, rh) => {
-            const x = Math.max(rx, Math.min(ax, rx + rw));
-            const y = Math.max(ry, Math.min(ay, ry + rh));
-            return { x, y };
-        };
-
         const removeAircraftIds = new Set();
         aircraft.forEach(ac => {
             if (!ac) return;
@@ -11544,7 +11715,10 @@ function drawSimulationCanvas() {
                         const mcFeetNow = Number(ac.publishedModeCFeet ?? ac.modeCFeet);
                         const flNow = isFinite(mcFeetNow) ? Math.max(0, Math.min(500, Math.round(mcFeetNow / 100))) : null;
                         const hasSpeedCommand = !!(ac.speedSelectedType || ac.speedChangeStartSimSec != null);
+                        const departureActive = !!ac.departureProfileActive;
                         if (hasSpeedCommand && ac.modeSTasKt != null && isFinite(ac.modeSTasKt)) {
+                            ac.publishedLabelGsKt = Math.round(ac.modeSTasKt);
+                        } else if (departureActive && ac.modeSTasKt != null && isFinite(ac.modeSTasKt)) {
                             ac.publishedLabelGsKt = Math.round(ac.modeSTasKt);
                         } else if (flNow != null) {
                             const gsLabel = computeGroundSpeedKt(ac.aircraftType, flNow);
@@ -12016,7 +12190,10 @@ function drawSimulationCanvas() {
                     const mcFeet = Number(ac.publishedModeCFeet ?? ac.modeCFeet);
                     const flNow = isFinite(mcFeet) ? Math.max(0, Math.min(500, Math.round(mcFeet / 100))) : null;
                     const hasSpeedCommand = !!(ac.speedSelectedType || ac.speedChangeStartSimSec != null);
+                    const departureActive = !!ac.departureProfileActive;
                     if (hasSpeedCommand && ac.modeSTasKt != null && isFinite(ac.modeSTasKt)) {
+                        state.labelGs = Math.round(ac.modeSTasKt);
+                    } else if (departureActive && ac.modeSTasKt != null && isFinite(ac.modeSTasKt)) {
                         state.labelGs = Math.round(ac.modeSTasKt);
                     } else if (flNow != null) {
                         const gsLabel = computeGroundSpeedKt(ac.aircraftType, flNow);
@@ -12432,14 +12609,26 @@ function drawSimulationCanvas() {
             if (hasFreeTextField) w += 16;
             const h = padY * 2 + lineH * lines.length;
 
-            const dx = Number.isFinite(ac.labelOffsetX) ? ac.labelOffsetX : 28;
-            const dy = Number.isFinite(ac.labelOffsetY) ? ac.labelOffsetY : -28;
-            const lx = x + dx;
-            const ly = y + dy;
+            // labelOffsetX/Y = vector aircraft → label center (screen px). Legacy: top-left offset until migrated once.
+            let cxOff = Number.isFinite(ac.labelOffsetX) ? ac.labelOffsetX : 28;
+            let cyOff = Number.isFinite(ac.labelOffsetY) ? ac.labelOffsetY : -28;
+            if (!ac.labelLeaderOffsetToCenter) {
+                cxOff += w / 2;
+                cyOff += h / 2;
+                ac.labelOffsetX = cxOff;
+                ac.labelOffsetY = cyOff;
+                ac.labelLeaderOffsetToCenter = true;
+            }
+            const labelMidX = x + cxOff;
+            const labelMidY = y + cyOff;
+            const lx = labelMidX - w / 2;
+            const ly = labelMidY - h / 2;
             const alvFlNum = parseInt(ac.assignedFl ?? ac.alv, 10);
             labelItems.push({
                 aircraftId: ac.id,
                 lx, ly, w, h,
+                labelMidX,
+                labelMidY,
                 acX: x, acY: y,
                 lines,
                 segLines,
@@ -12480,14 +12669,36 @@ function drawSimulationCanvas() {
             const isHoveredThis = simulationHoveredAircraftLabelId === id;
             const opaque = isHoveredThis || isDraggingThis;
 
-            // Connecting line
-            const cp = closestPointOnRect(it.acX, it.acY, it.lx, it.ly, it.w, it.h);
+            // Leader: aircraft → label center; only the segment outside the label box is drawn
+            const lmx = it.labelMidX;
+            const lmy = it.labelMidY;
             simulationCtx.strokeStyle = it.labelColor || (simulationStyle?.labels?.textColor || '#111827');
             simulationCtx.lineWidth = 1;
+            const ax = it.acX;
+            const ay = it.acY;
+            const rx = it.lx;
+            const ry = it.ly;
+            const rw = it.w;
+            const rh = it.h;
+            const insideA = ax >= rx && ax <= rx + rw && ay >= ry && ay <= ry + rh;
+            const insideB = lmx >= rx && lmx <= rx + rw && lmy >= ry && lmy <= ry + rh;
             simulationCtx.beginPath();
-            simulationCtx.moveTo(it.acX, it.acY);
-            simulationCtx.lineTo(cp.x, cp.y);
-            simulationCtx.stroke();
+            let drewLeader = false;
+            if (!insideA && insideB) {
+                const tHit = segmentFirstBoundaryT(ax, ay, lmx, lmy, rx, ry, rw, rh);
+                if (tHit != null && isFinite(tHit)) {
+                    const ex = ax + tHit * (lmx - ax);
+                    const ey = ay + tHit * (lmy - ay);
+                    simulationCtx.moveTo(ax, ay);
+                    simulationCtx.lineTo(ex, ey);
+                    drewLeader = true;
+                }
+            } else if (!insideA && !insideB) {
+                simulationCtx.moveTo(ax, ay);
+                simulationCtx.lineTo(lmx, lmy);
+                drewLeader = true;
+            }
+            if (drewLeader) simulationCtx.stroke();
 
             if (opaque) {
                 simulationCtx.fillStyle = hexToRgba(simulationStyle?.labels?.backgroundColor || '#ffffff', 0.92);
@@ -15791,7 +16002,8 @@ document.addEventListener('DOMContentLoaded', async function() {
             spawnTime: parseInt(spawnTime, 10),
             pel: parseInt(pel, 10),
             alv: parseInt(alv, 10),
-            rlv: parseInt(rlv, 10)
+            rlv: parseInt(rlv, 10),
+            departureProfile: !!document.getElementById('flightDepartureProfile')?.checked
         };
 
         if (editingFlightId) {
