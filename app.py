@@ -619,7 +619,7 @@ def _clean_pp_lateral_aircraft_patch(patch):
         cleaned_cmd['immediate'] = bool(cmd.get('immediate', True))
     elif ctype == 'DCT_PATH':
         pts = cmd.get('pathPoints')
-        if not isinstance(pts, list) or not pts:
+        if not isinstance(pts, list):
             return None
         path_points = []
         for p in pts:
@@ -638,7 +638,7 @@ def _clean_pp_lateral_aircraft_patch(patch):
                 'lon': lon,
                 'name': (name if isinstance(name, str) else '') or '',
             })
-        if not path_points:
+        if len(pts) > 0 and not path_points:
             return None
         try:
             rj = int(cmd.get('rejoinPointIdx'))

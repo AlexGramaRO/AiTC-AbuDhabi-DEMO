@@ -4542,7 +4542,7 @@ let simulationSpeedPickerAircraftId = null;
 let simulationSpeedPickerOutsideHandler = null;
 let simulationDctPickerAircraftId = null;
 let simulationDctPickerOutsideHandler = null;
-// DCT path drawing (DL mode): right-click on DCT starts; left-click adds points or rejoin on trajectory waypoint
+// DCT path drawing (DL mode): right-click on DCT starts; left-click adds points or rejoin on trajectory waypoint (rejoin with zero points = DCT from current position to that waypoint)
 let simulationDctPathDrawingAircraftId = null;
 let simulationDctPathPoints = []; // [{ lat, lon, name? }]
 let simulationDctPathMouse = null; // { x, y } canvas coords
@@ -9429,7 +9429,6 @@ function setupSimulationCanvasInteractions() {
                         const dx = clickX - sc.x;
                         const dy = clickY - sc.y;
                         if (dx * dx + dy * dy <= REJOIN_PIXEL_RADIUS * REJOIN_PIXEL_RADIUS) {
-                            if (simulationDctPathPoints.length === 0) { cancelDctPathMode(); drawSimulationCanvas(); return; }
                             if (isJoinerPpClient()) {
                                 const pathSnap = simulationDctPathPoints.map(pt => ({
                                     lat: Number(pt.lat),
