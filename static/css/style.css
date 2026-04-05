@@ -1876,6 +1876,193 @@ select optgroup {
     user-select: none;
 }
 
+/* Floating Advanced Label (in-sim only; not a browser popup) */
+.sim-advanced-label {
+    position: fixed;
+    z-index: 1200;
+    min-width: 280px;
+    max-width: min(96vw, 560px);
+    border: 1px solid rgba(74, 144, 226, 0.55);
+    border-radius: 10px;
+    background: transparent;
+    box-shadow: none;
+    pointer-events: auto;
+    user-select: none;
+}
+
+.sim-advanced-label-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 8px 10px;
+    border-bottom: 1px solid rgba(74, 144, 226, 0.35);
+    background: transparent;
+    cursor: grab;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    font-size: 0.82rem;
+    color: rgba(245, 247, 250, 0.95);
+}
+
+.sim-advanced-label-header:active {
+    cursor: grabbing;
+}
+
+.sim-advanced-label-title {
+    flex: 0 0 auto;
+}
+
+.sim-advanced-label-flight {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-size: 0.8rem;
+    color: rgba(147, 197, 253, 0.95);
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 12rem;
+}
+
+.sim-advanced-label-body {
+    padding: 10px 10px 12px;
+    background: transparent;
+    min-height: 2.5rem;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.sim-advanced-label-columns {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 12px;
+    width: 100%;
+}
+
+.sim-advanced-label-left {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.sim-advanced-label-right {
+    flex: 1 1 0;
+    min-width: 0;
+    width: 100%;
+    font-size: 0.78rem;
+    line-height: 1.35;
+    color: rgba(245, 247, 250, 0.88);
+}
+
+.sim-adv-grid {
+    border-collapse: collapse;
+    font-size: 0.72rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    color: rgba(245, 247, 250, 0.92);
+}
+
+.sim-adv-grid td {
+    border: 1px solid rgba(74, 144, 226, 0.28);
+    padding: 3px 5px;
+    min-width: 2.6rem;
+    max-width: 7rem;
+    vertical-align: top;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+}
+
+.sim-adv-grid td.sim-adv-cell-empty {
+    min-height: 1.1rem;
+}
+
+.sim-adv-route-block {
+    margin-bottom: 10px;
+    width: 100%;
+}
+
+.sim-adv-route-label {
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: rgba(147, 197, 253, 0.95);
+    margin-bottom: 4px;
+}
+
+/* Full width of right column (same as OLDI grid); wrap between waypoints only — names stay intact */
+.sim-adv-route-tokens {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0;
+    row-gap: 4px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.sim-adv-route-tokens .sim-adv-route-wp {
+    white-space: nowrap;
+    flex: 0 0 auto;
+}
+
+.sim-adv-route-tokens .sim-adv-route-sep {
+    flex: 0 0 auto;
+    white-space: pre;
+    user-select: none;
+}
+
+.sim-adv-oldi-block {
+    margin-bottom: 10px;
+    width: 100%;
+}
+
+.sim-adv-oldi-title {
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: rgba(147, 197, 253, 0.95);
+    margin-bottom: 4px;
+}
+
+.sim-adv-oldi-cols {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px 8px;
+    text-align: center;
+}
+
+.sim-adv-oldi-cols .sim-adv-h {
+    font-size: 0.65rem;
+    color: rgba(245, 247, 250, 0.65);
+    line-height: 1.2;
+}
+
+.sim-adv-oldi-cols .sim-adv-v {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-size: 0.75rem;
+    margin-top: 2px;
+    min-height: 1.1em;
+}
+
+.sim-adv-sector-block {
+    width: 100%;
+}
+
+.sim-adv-sector-block .sim-adv-sector-title {
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: rgba(147, 197, 253, 0.95);
+    margin-bottom: 4px;
+}
+
+.sim-adv-sector-body {
+    color: rgba(245, 247, 250, 0.72);
+    font-size: 0.76rem;
+}
+
+.sim-advanced-label-placeholder {
+    margin: 0;
+    font-size: 0.85rem;
+    color: rgba(245, 247, 250, 0.65);
+}
+
 .sim-alv-picker-header {
     padding: 8px 8px;
     border-bottom: 1px solid rgba(74, 144, 226, 0.22);
@@ -2204,6 +2391,12 @@ select optgroup {
     border: 1px solid rgba(74, 144, 226, 0.25);
     border-radius: 8px;
     background: transparent;
+}
+
+.sim-selected-aircraft-thickness input[type="range"] {
+    min-width: 120px;
+    max-width: 200px;
+    vertical-align: middle;
 }
 
 /* Flight Status (FST) colors modal */

@@ -260,7 +260,9 @@ function startSimulation(exercise) {
     simulationSelectingHeadingAircraftId = null;
     simulationHeadingSelectMouse = null;
     simulationTrajectoryAircraftIds = new Set();
-    
+    simulationSelectedAircraftId = null;
+    try { syncAdvancedLabelPanel(); } catch (e) {}
+
     // Update simulation title
     document.getElementById('simulationTitle').textContent = `Simulation: ${exercise.name} - ${sector.name}`;
     
@@ -1669,6 +1671,23 @@ function getJoinerTrailDotAtOrBefore(ac, targetSimSec) {
     return best ? { lat: best.lat, lon: best.lon } : null;
 }
 
+/** Hash of waypoint lat/lon so _trackCache invalidates when coordinates change without points.length changing. */
+function getAircraftPointsGeometrySignature(ac) {
+    const pts = ac?.points;
+    if (!Array.isArray(pts)) return '';
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const lat = Math.round(Number(p?.lat) * 1e6);
+        const lon = Math.round(Number(p?.lon) * 1e6);
+        h ^= lat;
+        h = Math.imul(h, 16777619) >>> 0;
+        h ^= lon;
+        h = Math.imul(h, 16777619) >>> 0;
+    }
+    return `${pts.length}:${h}`;
+}
+
 function getAircraftPositionAtRadarUpdate(ac, simSec, radarSec) {
     if (!ac) return null;
     // Joiner: host snapshot only; if a poll omits _display*, use last held frame — never local route integration.
@@ -1818,6 +1837,25 @@ function getAircraftPositionAtRadarUpdate(ac, simSec, radarSec) {
     const gs = getGsForMovementAtSimSec(lastUpdateSimSec);
     if (!gs || !isFinite(gs) || gs <= 0) return null;
 
+    // Cache legs/cumulative distances (NM). Must run before heading-nav early return; otherwise heading-nav
+    // exits without ever building _trackCache (sector sequence, getAircraftPositionAlongTrackAtDistanceNm, etc.).
+    const geomSig = getAircraftPointsGeometrySignature(ac);
+    if (!ac._trackCache || ac._trackCache.geomSig !== geomSig) {
+        const legsNm = [];
+        const cumNm = [0];
+        let sum = 0;
+        for (let i = 0; i < ac.points.length - 1; i++) {
+            const p0 = ac.points[i];
+            const p1 = ac.points[i + 1];
+            const d = calculateNauticalMiles(p0.lat, p0.lon, p1.lat, p1.lon);
+            const leg = (isFinite(d) && d > 0) ? d : 0;
+            legsNm.push(leg);
+            sum += leg;
+            cumNm.push(sum);
+        }
+        ac._trackCache = { n: ac.points.length, legsNm, cumNm, totalNm: sum, geomSig };
+    }
+
     // If this aircraft is in heading-nav mode, prefer the stored position for this radar update.
     // IMPORTANT: never fall back to route interpolation for heading-nav (it can "jump" to the end of a rewritten route).
     try {
@@ -1837,23 +1875,6 @@ function getAircraftPositionAtRadarUpdate(ac, simSec, radarSec) {
 
     if (traveledNm == null || !isFinite(traveledNm)) {
         traveledNm = (gs * elapsedAtLastUpdate) / 3600;
-    }
-
-    // Cache legs/cumulative distances (NM)
-    if (!ac._trackCache || ac._trackCache.n !== ac.points.length) {
-        const legsNm = [];
-        const cumNm = [0];
-        let sum = 0;
-        for (let i = 0; i < ac.points.length - 1; i++) {
-            const p0 = ac.points[i];
-            const p1 = ac.points[i + 1];
-            const d = calculateNauticalMiles(p0.lat, p0.lon, p1.lat, p1.lon);
-            const leg = (isFinite(d) && d > 0) ? d : 0;
-            legsNm.push(leg);
-            sum += leg;
-            cumNm.push(sum);
-        }
-        ac._trackCache = { n: ac.points.length, legsNm, cumNm, totalNm: sum };
     }
 
     const { legsNm, cumNm, totalNm } = ac._trackCache;
@@ -1894,7 +1915,7 @@ function getAircraftPositionAlongTrackAtDistanceNm(ac, distNm) {
     const d = Math.max(0, distNm || 0);
 
     // Ensure cache exists
-    if (!ac._trackCache || ac._trackCache.n !== ac.points.length) {
+    if (!ac._trackCache || ac._trackCache.geomSig !== getAircraftPointsGeometrySignature(ac)) {
         // build using any simSec/radarSec; dummy call is okay
         // (cache builder lives in getAircraftPositionAtRadarUpdate)
         getAircraftPositionAtRadarUpdate(ac, (parseInt(ac.spawnTimeSec, 10) || 0), 1);
@@ -1924,6 +1945,43 @@ function getAircraftPositionAlongTrackAtDistanceNm(ac, distNm) {
     const segLenNm = legsNm[segIdx] || 0;
     const p0 = ac.points[segIdx];
     const p1 = ac.points[segIdx + 1];
+    if (!p0 || !p1 || segLenNm <= 0) return { lat: p0?.lat, lon: p0?.lon };
+    const f = (d - segStartNm) / segLenNm;
+    const pi = interpolateGreatCircle(p0.lat, p0.lon, p1.lat, p1.lon, f);
+    return { lat: pi.lat, lon: pi.lon };
+}
+
+/** Arbitrary great-circle polyline (e.g. middle-click trajectory: current pos → remaining waypoints). */
+function getPositionAlongPolylineAtDistanceNm(points, legsNm, cumNm, distNm) {
+    if (!Array.isArray(points) || points.length < 1) return null;
+    const d = Math.max(0, distNm || 0);
+    if (points.length === 1) {
+        const p = points[0];
+        return p && isFinite(p.lat) && isFinite(p.lon) ? { lat: p.lat, lon: p.lon } : null;
+    }
+    if (!Array.isArray(legsNm) || !Array.isArray(cumNm) || legsNm.length + 1 !== points.length) return null;
+    const total = cumNm[cumNm.length - 1];
+    if (!isFinite(total) || total <= 0) {
+        const p = points[0];
+        return p && isFinite(p.lat) && isFinite(p.lon) ? { lat: p.lat, lon: p.lon } : null;
+    }
+    if (d >= total) {
+        const last = points[points.length - 1];
+        return last && isFinite(last.lat) && isFinite(last.lon) ? { lat: last.lat, lon: last.lon } : null;
+    }
+    let segIdx = 0;
+    for (let i = 0; i < legsNm.length; i++) {
+        const s0 = cumNm[i];
+        const s1 = cumNm[i + 1];
+        if (d >= s0 && d <= s1) {
+            segIdx = i;
+            break;
+        }
+    }
+    const segStartNm = cumNm[segIdx];
+    const segLenNm = legsNm[segIdx] || 0;
+    const p0 = points[segIdx];
+    const p1 = points[segIdx + 1];
     if (!p0 || !p1 || segLenNm <= 0) return { lat: p0?.lat, lon: p0?.lon };
     const f = (d - segStartNm) / segLenNm;
     const pi = interpolateGreatCircle(p0.lat, p0.lon, p1.lat, p1.lon, f);
@@ -4351,6 +4409,7 @@ function stopSimulation() {
     simulationAspectRatio = null;
     try { stopSimulationClock(true); } catch (e) {}
     try { setSimulationPaused(false); } catch (e) {}
+    try { syncAdvancedLabelPanel(); } catch (e) {}
 }
 
 /**
@@ -4489,7 +4548,9 @@ const SIM_SETTINGS_DEFAULTS = {
         ASM: { primary: '#22C55E', secondary: '#22C55E' }, // Assumed — green
         UOU: { primary: '#006400', secondary: '#006400' }, // Unconcerned OUT — dark green
         UIN: { primary: '#FFFFFF', secondary: '#FFFFFF' } // Unconcerned IN — white
-    }
+    },
+    selectedAircraftRingColor: '#2563eb',
+    selectedAircraftRingThicknessPx: 3
 };
 const FLIGHT_STATUS_FST_KEYS = ['CIN', 'COU', 'TIN', 'TOU', 'ASM', 'UOU', 'UIN'];
 let simulationSettings = JSON.parse(JSON.stringify(SIM_SETTINGS_DEFAULTS));
@@ -4520,6 +4581,138 @@ let simulationLabelDragAnchorY = 0;
 let simulationHoveredAircraftLabelId = null;
 let simulationLabelZOrder = []; // aircraftId[] (last = topmost)
 let simulationAircraftScreenStates = []; // [{aircraftId, x, y, lat, lon}]
+/** Left-click selection on aircraft symbol (not label); ring drawn per SIM settings. */
+let simulationSelectedAircraftId = null;
+
+const ADVANCED_LABEL_POS_KEY = 'atc_sim_advanced_label_pos_v1';
+
+function clampAdvancedLabelPanelToViewport(panel) {
+    if (!panel || panel.style.display === 'none') return;
+    const r = panel.getBoundingClientRect();
+    let left = r.left;
+    let top = r.top;
+    const w = r.width;
+    const h = r.height;
+    if (!isFinite(w) || !isFinite(h) || w <= 0 || h <= 0) return;
+    left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+    top = Math.max(8, Math.min(top, window.innerHeight - h - 8));
+    panel.style.left = `${left}px`;
+    panel.style.top = `${top}px`;
+}
+
+function applyAdvancedLabelSavedPosition(panel) {
+    if (!panel) return;
+    panel.style.position = 'fixed';
+    panel.style.zIndex = '1200';
+    const raw = localStorage.getItem(ADVANCED_LABEL_POS_KEY);
+    let left;
+    let top;
+    if (raw) {
+        try {
+            const p = JSON.parse(raw);
+            left = Number(p.left);
+            top = Number(p.top);
+        } catch (e) {}
+    }
+    const place = () => {
+        const w = panel.offsetWidth || 280;
+        const h = panel.offsetHeight || 88;
+        if (!isFinite(left) || !isFinite(top)) {
+            left = Math.max(8, window.innerWidth - w - 16);
+            top = 100;
+        }
+        left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+        top = Math.max(8, Math.min(top, window.innerHeight - h - 8));
+        panel.style.left = `${left}px`;
+        panel.style.top = `${top}px`;
+    };
+    requestAnimationFrame(place);
+}
+
+function saveAdvancedLabelPosition(panel) {
+    if (!panel) return;
+    try {
+        const r = panel.getBoundingClientRect();
+        localStorage.setItem(ADVANCED_LABEL_POS_KEY, JSON.stringify({ left: r.left, top: r.top }));
+    } catch (e) {}
+}
+
+function syncAdvancedLabelPanel() {
+    const panel = document.getElementById('simulationAdvancedLabel');
+    const flightEl = document.getElementById('simulationAdvancedLabelFlight');
+    if (!panel) return;
+    const simActive = document.getElementById('simulationModal')?.classList.contains('active');
+    const id = simulationSelectedAircraftId;
+    if (!simActive || id == null || !window.simulationData?.aircraft) {
+        panel.style.display = 'none';
+        panel.setAttribute('aria-hidden', 'true');
+        return;
+    }
+    const ac = window.simulationData.aircraft.find(a => a && String(a.id) === String(id));
+    if (!ac) {
+        simulationSelectedAircraftId = null;
+        panel.style.display = 'none';
+        panel.setAttribute('aria-hidden', 'true');
+        return;
+    }
+    const wasHidden = panel.style.display === 'none';
+    const cs = (ac.callsign || '').toString().trim().toUpperCase() || '—';
+    if (flightEl) flightEl.textContent = cs;
+    panel.style.display = '';
+    panel.setAttribute('aria-hidden', 'false');
+    if (wasHidden) {
+        requestAnimationFrame(() => applyAdvancedLabelSavedPosition(panel));
+    }
+    refreshAdvancedLabelPanelBody();
+}
+
+let advancedLabelResizeClampTimer = null;
+function installAdvancedLabelPanelResizeClamp() {
+    if (window._advancedLabelResizeClampInstalled) return;
+    window._advancedLabelResizeClampInstalled = true;
+    window.addEventListener('resize', () => {
+        if (advancedLabelResizeClampTimer) clearTimeout(advancedLabelResizeClampTimer);
+        advancedLabelResizeClampTimer = setTimeout(() => {
+            const panel = document.getElementById('simulationAdvancedLabel');
+            if (panel && panel.style.display !== 'none') clampAdvancedLabelPanelToViewport(panel);
+        }, 80);
+    });
+}
+
+function installAdvancedLabelPanelDrag() {
+    const panel = document.getElementById('simulationAdvancedLabel');
+    const header = document.getElementById('simulationAdvancedLabelHeader');
+    if (!panel || !header || header._advLabelDragInstalled) return;
+    header._advLabelDragInstalled = true;
+    let drag = null;
+    header.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        const r = panel.getBoundingClientRect();
+        drag = { startX: e.clientX, startY: e.clientY, origLeft: r.left, origTop: r.top };
+        e.preventDefault();
+        e.stopPropagation();
+        header.style.cursor = 'grabbing';
+    });
+    window.addEventListener('mousemove', (e) => {
+        if (!drag) return;
+        const dx = e.clientX - drag.startX;
+        const dy = e.clientY - drag.startY;
+        let left = drag.origLeft + dx;
+        let top = drag.origTop + dy;
+        const w = panel.offsetWidth || 280;
+        const h = panel.offsetHeight || 88;
+        left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+        top = Math.max(8, Math.min(top, window.innerHeight - h - 8));
+        panel.style.left = `${left}px`;
+        panel.style.top = `${top}px`;
+    });
+    window.addEventListener('mouseup', () => {
+        if (!drag) return;
+        saveAdvancedLabelPosition(panel);
+        drag = null;
+        header.style.cursor = 'grab';
+    });
+}
 let simulationTrajectoryAircraftIds = new Set(); // aircraftIds with trajectory enabled (runtime only)
 let simulationTrajectoryEstimateBounds = []; // [{aircraftId, x, y, w, h}]
 let simulationAircraftFreeTextById = {}; // { [aircraftId]: string } (runtime only)
@@ -5117,6 +5310,14 @@ function loadSimulationSettings() {
     simulationSettings.probingDimColor = isHex6(simulationSettings.probingDimColor)
         ? simulationSettings.probingDimColor
         : SIM_SETTINGS_DEFAULTS.probingDimColor;
+
+    simulationSettings.selectedAircraftRingColor = isHex6(simulationSettings.selectedAircraftRingColor)
+        ? simulationSettings.selectedAircraftRingColor
+        : SIM_SETTINGS_DEFAULTS.selectedAircraftRingColor;
+    const ringT = parseInt(simulationSettings.selectedAircraftRingThicknessPx, 10);
+    simulationSettings.selectedAircraftRingThicknessPx = (Number.isFinite(ringT) && ringT >= 1 && ringT <= 12)
+        ? ringT
+        : SIM_SETTINGS_DEFAULTS.selectedAircraftRingThicknessPx;
 
     const mergedFsc = {};
     const srcFsc = simulationSettings.flightStatusColors;
@@ -5889,6 +6090,518 @@ function getLabelLayoutLinesForAircraft(ac, state, opts = {}) {
         if (line) lines.push(line);
     }
     return lines;
+}
+
+/** Same display text as the radar label for one layout field (Advanced Label left grid). */
+function getLabelLayoutDisplayValueForField(ac, state, field) {
+    const f = (field || '').toString();
+    if (!f) return '';
+    const fl = parseInt((ac?.assignedFl ?? ac?.alv), 10);
+    const altFeet = (Number.isFinite(fl) ? fl : 0) * 100;
+    const gsForLabel = (state?.labelGs != null && isFinite(state.labelGs)) ? state.labelGs : state?.gs;
+    const gsStr = (gsForLabel != null && isFinite(gsForLabel)) ? String(gsForLabel) : '';
+
+    const exitWaypointName = () => {
+        const pts = ac?.points || [];
+        for (let i = pts.length - 1; i >= 0; i--) {
+            const n = (pts[i]?.name || '').trim();
+            if (n) return n.toUpperCase();
+        }
+        return '';
+    };
+    const modeC3 = () => {
+        const mcFeet = Number(ac?.publishedModeCFeet ?? ac?.modeCFeet);
+        if (!isFinite(mcFeet)) return '';
+        const flc = Math.round(mcFeet / 100);
+        return String(Math.max(0, Math.min(999, Math.trunc(flc)))).padStart(3, '0');
+    };
+    const modeS3 = () => {
+        const ms = parseInt(ac?.modeSFl, 10);
+        if (!Number.isFinite(ms)) return '';
+        return String(Math.max(0, Math.min(999, Math.trunc(ms)))).padStart(3, '0');
+    };
+
+    const valFor = (id) => {
+        switch (id) {
+            case 'CALLSIGN': return (ac?.callsign || '').toString();
+            case 'AIRCRAFT_TYPE': return (ac?.aircraftType || '').toString();
+            case 'DESTINATION': {
+                const destIcao = normalizeAirportIcao(ac?.destination);
+                return destIcao || '';
+            }
+            case 'RWY': {
+                const destIcao = normalizeAirportIcao(ac?.destination);
+                if (!destIcao) return '';
+                const ap = getSimulationSectorAirports().find(a => normalizeAirportIcao(a?.icao) === destIcao);
+                if (!ap) return '';
+                const rw = (ac?.destRunwayEndName || '').toString().trim().toUpperCase();
+                return rw || 'RW';
+            }
+            case 'IAS': {
+                const mcFeet = Number(ac?.publishedModeCFeet ?? ac?.modeCFeet ?? altFeet);
+                const altFeetSpeed = isFinite(mcFeet) ? mcFeet : altFeet;
+                const ktas = (ac?.publishedModeSTasKt != null && isFinite(ac.publishedModeSTasKt))
+                    ? Number(ac.publishedModeSTasKt)
+                    : ((ac?.modeSTasKt != null && isFinite(ac.modeSTasKt)) ? Number(ac.modeSTasKt) : null);
+                const ias = (ktas != null) ? kiasFromKtas(ktas, altFeetSpeed) : null;
+                const mach = (ktas != null) ? machFromKtas(ktas, altFeetSpeed) : null;
+                const iasText = (ias != null && isFinite(ias)) ? `N${String(Math.round(ias))}` : '';
+                const machText = (mach != null && isFinite(mach)) ? mach.toFixed(2) : '';
+
+                let mode = (ac?.speedReadoutMode || 'IAS').toString().toUpperCase();
+                const hasSel = (ac?.speedSelectedType && ac?.speedSelectedValue != null);
+                if (mode === 'SELECTED' && !hasSel) mode = 'IAS';
+                if (mode !== 'IAS' && mode !== 'MACH' && mode !== 'SELECTED') mode = 'IAS';
+
+                if (mode === 'IAS') return iasText;
+                if (mode === 'MACH') return machText;
+                const t = (ac.speedSelectedType || '').toString().toUpperCase();
+                const v = Number(ac.speedSelectedValue);
+                if (t === 'IAS' && isFinite(v)) return `N${String(Math.round(v))}`;
+                if (t === 'MACH' && isFinite(v)) return v.toFixed(2);
+                return iasText;
+            }
+            case 'GS': return gsStr ? `G${gsStr}` : '';
+            case 'MACH': return valFor('IAS');
+            case 'MODE_C_ALT': return modeC3();
+            case 'MODE_S_ALT': return modeS3();
+            case 'EXIT_WAYPOINT': return exitWaypointName();
+            case 'EXIT_LEVEL': {
+                const xlv = parseInt(ac?.exitLevelFl, 10);
+                if (Number.isFinite(xlv)) return String(xlv);
+                const rlv = parseInt(ac?.rlv, 10);
+                return Number.isFinite(rlv) ? String(rlv) : '';
+            }
+            case 'ROC': {
+                const roc = Number(ac?.publishedRocFpm ?? ac?.rocFpm);
+                if (!isFinite(roc) || Math.abs(roc) < 10) return '*0';
+                const arrow = roc > 0 ? '↑' : '↓';
+                const two = Math.min(99, Math.floor(Math.abs(roc) / 100));
+                return `${arrow}${String(two).padStart(2, '0')}`;
+            }
+            case 'HDG_DCT': {
+                const appName = (ac?.selectedApproachName || '').toString().trim().toUpperCase();
+                if (appName) return appName;
+                const dctName = (ac?.directToWpName || '').toString().trim();
+                if (dctName) return dctName;
+                const hdg = parseInt(ac?.selectedHeadingDeg, 10);
+                if (Number.isFinite(hdg)) return `H${String(heading0to359(hdg)).padStart(3, '0')}`;
+                return 'DCT';
+            }
+            case 'ALV': return (Number.isFinite(fl) ? String(fl) : '');
+            default: return '';
+        }
+    };
+
+    if (f === 'FREE_TEXT') {
+        return (simulationAircraftFreeTextById?.[ac?.id] || '').toString().trim().slice(0, 18);
+    }
+    if (f === 'MACH') return valFor('IAS');
+    return valFor(f) || '';
+}
+
+function getAircraftStateForAdvancedLabel(ac) {
+    const radarSecRaw = simulationSettings?.radarUpdateSeconds ?? SIM_SETTINGS_DEFAULTS.radarUpdateSeconds;
+    const radarSec = Math.max(1, parseInt(radarSecRaw, 10) || SIM_SETTINGS_DEFAULTS.radarUpdateSeconds);
+    const simSec = getSimulationClockSeconds();
+    return getAircraftPositionAtRadarUpdate(ac, simSec, radarSec);
+}
+
+function collectTrajectoryWaypointNames(ac) {
+    const pts = ac?.points || [];
+    return pts.map((p, i) => {
+        const n = (p?.name || '').toString().trim();
+        if (n) return n.toUpperCase();
+        return `WP${String(i + 1).padStart(2, '0')}`;
+    });
+}
+
+/** Ray casting: point (lat, lon) inside closed polygon of {latitude, longitude}. */
+function isPointInPolygonLatLon(lat, lon, polygonPoints) {
+    const poly = (polygonPoints || []).filter((p) => p && isFinite(p.latitude) && isFinite(p.longitude));
+    if (poly.length < 3) return false;
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const yi = poly[i].latitude;
+        const xi = poly[i].longitude;
+        const yj = poly[j].latitude;
+        const xj = poly[j].longitude;
+        const denom = yj - yi;
+        if (Math.abs(denom) < 1e-14) continue;
+        const intersect = ((yi > lat) !== (yj > lat)) &&
+            (lon < ((xj - xi) * (lat - yi)) / denom + xi);
+        if (intersect) inside = !inside;
+    }
+    return inside;
+}
+
+function getSimulationAtcSectorsList() {
+    const sec = window.simulationData?.sector;
+    return Array.isArray(sec?.atcSectors) ? sec.atcSectors : [];
+}
+
+function getTrajectoryGsKtForSector(ac) {
+    const radarSecRaw = simulationSettings?.radarUpdateSeconds ?? SIM_SETTINGS_DEFAULTS.radarUpdateSeconds;
+    const radarSec = Math.max(1, parseInt(radarSecRaw, 10) || SIM_SETTINGS_DEFAULTS.radarUpdateSeconds);
+    const simSec = getSimulationClockSeconds();
+    const state = getAircraftPositionAtRadarUpdate(ac, simSec, radarSec);
+    const gs = Number(state?.gs);
+    if (isFinite(gs) && gs > 0) return gs;
+    const fl = parseInt(ac.assignedFl ?? ac.alv, 10);
+    const g = computeGroundSpeedKt((ac.aircraftType || '').trim().toUpperCase(), Number.isFinite(fl) ? fl : 0);
+    return (isFinite(g) && g > 0) ? g : 300;
+}
+
+/**
+ * FL for sector sequence along the *remaining* trajectory (same horizontal + ETA model as middle-click trajectory
+ * labels: distance from current position along current→remaining waypoints, time = dist/GS). Does not snap to
+ * waypoint `p.fl` from the route DB (same rationale as trajectory FL between waypoints).
+ */
+function getTrajectoryFlForSectorSequenceAtRemainingNm(ac, remainingNmFromCurrent, remainingTotalNm) {
+    const clampFl = (fl) => {
+        const n = Number(fl);
+        if (!isFinite(n)) return null;
+        return Math.max(0, Math.min(500, Math.round(n)));
+    };
+
+    const rem = Math.max(0, Number(remainingNmFromCurrent) || 0);
+    const remTotal = Math.max(0, Number(remainingTotalNm) || 0);
+
+    if (!ac._trackCache || ac._trackCache.geomSig !== getAircraftPointsGeometrySignature(ac)) {
+        getAircraftPositionAtRadarUpdate(ac, (parseInt(ac.spawnTimeSec, 10) || 0), 1);
+    }
+    const totalNm = ac._trackCache?.totalNm;
+
+    const radarSecRaw = simulationSettings?.radarUpdateSeconds ?? SIM_SETTINGS_DEFAULTS.radarUpdateSeconds;
+    const radarSec = Math.max(1, parseInt(radarSecRaw, 10) || SIM_SETTINGS_DEFAULTS.radarUpdateSeconds);
+    const simSec = getSimulationClockSeconds();
+    const state = getAircraftPositionAtRadarUpdate(ac, simSec, radarSec);
+    const t0 = Math.max(0, Number(state?.traveledNm) || 0);
+
+    if (!isFinite(totalNm) || totalNm <= 0 || !Array.isArray(ac.points) || ac.points.length < 2) {
+        return estimateFlAtTrajectoryEta(ac, 0);
+    }
+
+    const gsKt = getTrajectoryGsKtForSector(ac);
+    const remFallback = Math.max(0, isFinite(remTotal) && remTotal > 0 ? remTotal : Math.max(0, totalNm - t0));
+    if (!isFinite(gsKt) || gsKt <= 0) {
+        const flNow = estimateFlAtTrajectoryEta(ac, 0);
+        const ex = clampFl(parseInt(ac.exitLevelFl ?? ac.rlv, 10));
+        const flEnd = ex != null ? ex : flNow;
+        if (remFallback <= 1e-9) return Math.round(flNow);
+        const frac = Math.min(1, Math.max(0, rem / remFallback));
+        return Math.round(flNow + (flEnd - flNow) * frac);
+    }
+    const etaSec = (rem / gsKt) * 3600;
+    return estimateFlAtTrajectoryEta(ac, etaSec);
+}
+
+/** Same segment index rules as trajectory drawing when middle-click trajectory is shown (drawSimulationCanvas). */
+function getTrajectorySegStateForAircraft(ac, state) {
+    const pts = ac?.points || [];
+    if (!ac._trackCache || ac._trackCache.geomSig !== getAircraftPointsGeometrySignature(ac)) {
+        getAircraftPositionAtRadarUpdate(ac, (parseInt(ac.spawnTimeSec, 10) || 0), 1);
+    }
+    const cache = ac._trackCache;
+    const cumNm = cache?.cumNm;
+    const legsNm = cache?.legsNm;
+    const tNm = Math.max(0, Number(state?.traveledNm) || 0);
+    let segIdx = 0;
+    if (ac.navMode === 'heading' && pts.length >= 2) {
+        segIdx = Math.max(0, Math.min(pts.length - 2, parseInt(ac.routeProgressIdx, 10) || 0));
+    } else if (Array.isArray(legsNm) && Array.isArray(cumNm) && legsNm.length) {
+        for (let i = 0; i < legsNm.length; i++) {
+            const s0 = cumNm[i];
+            const s1 = cumNm[i + 1];
+            if (tNm >= s0 && tNm <= s1) {
+                segIdx = i;
+                break;
+            }
+        }
+    }
+    return { segIdx, tNm, cache };
+}
+
+/** Horizontal polyline for sector sequence = middle-click trajectory (point-to-point legs from current position). */
+function buildRemainingTrajectoryPolylineForSectorSequence(ac, state) {
+    const pts = ac?.points || [];
+    if (!pts.length || !state || !isFinite(state.lat) || !isFinite(state.lon)) return null;
+    if (!ac._trackCache || ac._trackCache.geomSig !== getAircraftPointsGeometrySignature(ac)) {
+        getAircraftPositionAtRadarUpdate(ac, (parseInt(ac.spawnTimeSec, 10) || 0), 1);
+    }
+    const { segIdx } = getTrajectorySegStateForAircraft(ac, state);
+    const rem = [{ lat: Number(state.lat), lon: Number(state.lon) }];
+    for (let i = segIdx + 1; i < pts.length; i++) {
+        const p = pts[i];
+        if (!p || !isFinite(p.lat) || !isFinite(p.lon)) continue;
+        rem.push({ lat: p.lat, lon: p.lon });
+    }
+    if (rem.length < 2) {
+        return { points: rem, cumNm: [0], legsNm: [], totalNm: 0 };
+    }
+    const legsNm = [];
+    const cumNm = [0];
+    let sum = 0;
+    for (let i = 0; i < rem.length - 1; i++) {
+        const p0 = rem[i];
+        const p1 = rem[i + 1];
+        const legD = calculateNauticalMiles(p0.lat, p0.lon, p1.lat, p1.lon);
+        const leg = (isFinite(legD) && legD > 0) ? legD : 0;
+        legsNm.push(leg);
+        sum += leg;
+        cumNm.push(sum);
+    }
+    return { points: rem, cumNm, legsNm, totalNm: sum };
+}
+
+/** Canonical key for "same geography" so stacked FL bands share boundary rules (order of vertices ignored). */
+function getPolygonBoundarySignature(points) {
+    if (!Array.isArray(points) || points.length < 3) return '';
+    const keys = points
+        .map((p) => {
+            if (!p || !isFinite(p.latitude) || !isFinite(p.longitude)) return null;
+            return `${Number(p.latitude).toFixed(5)},${Number(p.longitude).toFixed(5)}`;
+        })
+        .filter(Boolean)
+        .sort();
+    return keys.join(';');
+}
+
+function normalizeSectorVerticalLimits(vl) {
+    let bottom = Number(vl?.bottomFl);
+    let top = Number(vl?.topFl);
+    if (!isFinite(bottom) || !isFinite(top)) return null;
+    if (bottom > top) {
+        const t = bottom;
+        bottom = top;
+        top = t;
+    }
+    return { bottom, top };
+}
+
+/**
+ * For each sector: if another sector shares the same polygon signature and its bottomFl equals this sector's topFl,
+ * that sector is stacked above — this (lower) sector must not claim FL at the shared top (half-open upper bound).
+ * Upper sector still includes its bottomFl (e.g. FL 285 belongs to the upper band only).
+ */
+function buildAtcSectorVerticalMeta(atcSectors) {
+    const n = atcSectors.length;
+    const meta = [];
+    for (let i = 0; i < n; i++) {
+        const s = atcSectors[i];
+        const pts = s?.boundary?.points;
+        const polygonSig = getPolygonBoundarySignature(pts);
+        const norm = normalizeSectorVerticalLimits(s?.verticalLimits);
+        let allowTop = true;
+        if (norm && polygonSig) {
+            for (let j = 0; j < n; j++) {
+                if (j === i) continue;
+                const o = atcSectors[j];
+                const oSig = getPolygonBoundarySignature(o?.boundary?.points);
+                if (oSig !== polygonSig) continue;
+                const onorm = normalizeSectorVerticalLimits(o?.verticalLimits);
+                if (!onorm) continue;
+                if (onorm.bottom === norm.top) {
+                    allowTop = false;
+                    break;
+                }
+            }
+        }
+        meta.push({ norm, allowTop, polygonSig });
+    }
+    return meta;
+}
+
+function flMatchesSectorVerticalMeta(fl, m) {
+    if (!m || !m.norm) return false;
+    const { bottom, top } = m.norm;
+    if (fl < bottom || fl > top) return false;
+    if (fl === top && !m.allowTop) return false;
+    return true;
+}
+
+/**
+ * Sector applies when (lat,lon) is inside the boundary polygon and FL is in the vertical band, with stacked
+ * same-polygon sectors using a half-open top on the lower band so climb/descent transitions are unambiguous.
+ * If several sectors match (overlapping polygons), the narrowest FL band wins, then list order.
+ */
+function findAtcSectorNameForSample(lat, lon, fl, atcSectors, verticalMeta) {
+    const meta = verticalMeta || buildAtcSectorVerticalMeta(atcSectors);
+    const candidates = [];
+    for (let i = 0; i < atcSectors.length; i++) {
+        const m = meta[i];
+        if (!flMatchesSectorVerticalMeta(fl, m)) continue;
+        const s = atcSectors[i];
+        const pts = s?.boundary?.points;
+        if (!pts || pts.length < 3) continue;
+        if (!isPointInPolygonLatLon(lat, lon, pts)) continue;
+        const nm = (s.name || s.id || '').toString().trim();
+        const name = nm || `SECTOR_${i}`;
+        const span = m.norm ? (m.norm.top - m.norm.bottom) : 0;
+        candidates.push({ i, span, name });
+    }
+    if (!candidates.length) return null;
+    if (candidates.length === 1) return candidates[0].name;
+    candidates.sort((a, b) => (a.span - b.span) || (a.i - b.i));
+    return candidates[0].name;
+}
+
+function computeAdvancedLabelSectorSequence(ac) {
+    const atcSectors = getSimulationAtcSectorsList();
+    if (!atcSectors.length || !ac || !Array.isArray(ac.points) || ac.points.length < 1) return [];
+
+    const verticalMeta = buildAtcSectorVerticalMeta(atcSectors);
+    const state = getAircraftStateForAdvancedLabel(ac);
+    if (!state) return [];
+
+    const poly = buildRemainingTrajectoryPolylineForSectorSequence(ac, state);
+    if (!poly || !poly.points || !poly.points.length) return [];
+
+    const { points, cumNm, legsNm, totalNm } = poly;
+    const lat0 = state.lat ?? points[0]?.lat;
+    const lon0 = state.lon ?? points[0]?.lon;
+
+    if (!isFinite(totalNm) || totalNm <= 0 || points.length < 2) {
+        if (!isFinite(lat0) || !isFinite(lon0)) return [];
+        const fl0 = getTrajectoryFlForSectorSequenceAtRemainingNm(ac, 0, 0);
+        const one = findAtcSectorNameForSample(lat0, lon0, fl0, atcSectors, verticalMeta);
+        return one ? [one] : [];
+    }
+
+    // Same horizontal path as middle-click trajectory (straight legs current → remaining waypoints).
+    // Turn-radius display mode draws arcs on screen; sector sampling uses these chords (matches point_to_point mode).
+    let stepNm = 0.25;
+    const maxSamples = 4000;
+    const spanNm = totalNm;
+    if (spanNm / stepNm > maxSamples) stepNm = spanNm / maxSamples;
+
+    const distSamples = [];
+    for (let d = 0; d < totalNm; d += stepNm) distSamples.push(d);
+    if (!distSamples.length || distSamples[distSamples.length - 1] < totalNm - 1e-9) {
+        distSamples.push(totalNm);
+    }
+
+    const seq = [];
+    let last = null;
+    for (let i = 0; i < distSamples.length; i++) {
+        const d = distSamples[i];
+        const pos = getPositionAlongPolylineAtDistanceNm(points, legsNm, cumNm, d);
+        if (!pos || !isFinite(pos.lat) || !isFinite(pos.lon)) continue;
+        const fl = getTrajectoryFlForSectorSequenceAtRemainingNm(ac, d, totalNm);
+        const name = findAtcSectorNameForSample(pos.lat, pos.lon, fl, atcSectors, verticalMeta);
+        if (name && name !== last) {
+            seq.push(name);
+            last = name;
+        }
+    }
+    return seq;
+}
+
+function escapeHtmlAdvancedLabel(s) {
+    if (s == null) return '';
+    return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function buildAdvancedLabelLeftGridHtml(ac, state) {
+    const layout = Array.isArray(simulationSettings.labelLayout) ? simulationSettings.labelLayout : SIM_SETTINGS_DEFAULTS.labelLayout;
+    let html = '<table class="sim-adv-grid">';
+    for (let r = 0; r < 5; r++) {
+        html += '<tr>';
+        const row = layout?.[r] || [];
+        for (let c = 0; c < 5; c++) {
+            const cell = row?.[c];
+            const field = (cell?.field || '').toString();
+            if (!field) {
+                html += '<td class="sim-adv-cell-empty"></td>';
+                continue;
+            }
+            const text = getLabelLayoutDisplayValueForField(ac, state, field);
+            const cls = text ? '' : 'sim-adv-cell-empty';
+            html += `<td${cls ? ` class="${cls}"` : ''}>${escapeHtmlAdvancedLabel(text)}</td>`;
+        }
+        html += '</tr>';
+    }
+    html += '</table>';
+    return html;
+}
+
+function formatOldiCell(v) {
+    const s = (v == null) ? '' : String(v).trim();
+    if (!s) return '—';
+    return escapeHtmlAdvancedLabel(s.length > 3 ? s.slice(0, 3) : s);
+}
+
+function buildAdvancedLabelRouteTokensHtml(pts) {
+    if (!pts || !pts.length) {
+        return '<div class="sim-adv-route-tokens"><span class="sim-adv-route-wp">—</span></div>';
+    }
+    const parts = [];
+    pts.forEach((name, i) => {
+        const tok = (name || '').toString().trim() || '·';
+        if (i > 0) parts.push('<span class="sim-adv-route-sep"> - </span>');
+        parts.push(`<span class="sim-adv-route-wp">${escapeHtmlAdvancedLabel(tok)}</span>`);
+    });
+    return `<div class="sim-adv-route-tokens">${parts.join('')}</div>`;
+}
+
+function buildAdvancedLabelRightHtml(ac, state) {
+    const pts = collectTrajectoryWaypointNames(ac);
+    const routeHtml = buildAdvancedLabelRouteTokensHtml(pts);
+
+    const o = ac?._advancedLabelOldi && typeof ac._advancedLabelOldi === 'object' ? ac._advancedLabelOldi : {};
+    const abiIn = formatOldiCell(o.abiIn);
+    const actRevIn = formatOldiCell(o.actRevIn);
+    const abiOut = formatOldiCell(o.abiOut);
+    const actRevOut = formatOldiCell(o.actRevOut);
+
+    let sectorBody = '—';
+    const sectorsFromData = getSimulationAtcSectorsList();
+    if (sectorsFromData.length) {
+        const seq = computeAdvancedLabelSectorSequence(ac);
+        sectorBody = seq.length ? escapeHtmlAdvancedLabel(seq.join(' → ')) : '—';
+    } else if (ac?._advancedLabelSectorSequence != null) {
+        const raw = ac._advancedLabelSectorSequence;
+        const t = Array.isArray(raw)
+            ? raw.map((x) => (x == null ? '' : String(x).trim())).filter(Boolean).join(', ')
+            : (raw || '').toString().trim();
+        sectorBody = t ? escapeHtmlAdvancedLabel(t) : '—';
+    }
+
+    return `
+<div class="sim-adv-route-block">
+  <div class="sim-adv-route-label">Route</div>
+  ${routeHtml}
+</div>
+<div class="sim-adv-oldi-block">
+  <div class="sim-adv-oldi-title">OLDI</div>
+  <div class="sim-adv-oldi-cols">
+    <div><div class="sim-adv-h">ABI IN</div><div class="sim-adv-v">${abiIn}</div></div>
+    <div><div class="sim-adv-h">ACT/REV IN</div><div class="sim-adv-v">${actRevIn}</div></div>
+    <div><div class="sim-adv-h">ABI OUT</div><div class="sim-adv-v">${abiOut}</div></div>
+    <div><div class="sim-adv-h">ACT/REV OUT</div><div class="sim-adv-v">${actRevOut}</div></div>
+  </div>
+</div>
+<div class="sim-adv-sector-block">
+  <div class="sim-adv-sector-title">SECTOR Sequence</div>
+  <div class="sim-adv-sector-body">${sectorBody}</div>
+</div>`;
+}
+
+function refreshAdvancedLabelPanelBody() {
+    const id = simulationSelectedAircraftId;
+    const panel = document.getElementById('simulationAdvancedLabel');
+    const leftEl = document.getElementById('simulationAdvancedLabelLeft');
+    const rightEl = document.getElementById('simulationAdvancedLabelRight');
+    if (!panel || panel.style.display === 'none' || id == null || !leftEl || !rightEl || !window.simulationData?.aircraft) return;
+    const ac = window.simulationData.aircraft.find(a => a && String(a.id) === String(id));
+    if (!ac) return;
+    const state = getAircraftStateForAdvancedLabel(ac);
+    leftEl.innerHTML = buildAdvancedLabelLeftGridHtml(ac, state);
+    rightEl.innerHTML = buildAdvancedLabelRightHtml(ac, state);
 }
 
 function getLabelLayoutSegmentsForAircraft(ac, state, opts = {}) {
@@ -6710,6 +7423,7 @@ function openSimulationXlvPicker(aircraftId, clientX, clientY) {
             captureJoinerExePatchFromAircraft(ac);
             hideSimulationXlvPicker();
             drawSimulationCanvas();
+            try { refreshAdvancedLabelPanelBody(); } catch (e) {}
         });
         list.appendChild(item);
     }
@@ -7856,6 +8570,10 @@ function syncSimulationSettingsControlsFromState() {
     if (ph) ph.value = simulationSettings.probingHighlightColor ?? SIM_SETTINGS_DEFAULTS.probingHighlightColor;
     const pd = document.getElementById('simulationProbingDimColor');
     if (pd) pd.value = simulationSettings.probingDimColor ?? SIM_SETTINGS_DEFAULTS.probingDimColor;
+    const srCol = document.getElementById('simulationSelectedAircraftRingColor');
+    if (srCol) srCol.value = simulationSettings.selectedAircraftRingColor ?? SIM_SETTINGS_DEFAULTS.selectedAircraftRingColor;
+    const srTh = document.getElementById('simulationSelectedAircraftRingThickness');
+    if (srTh) srTh.value = String(simulationSettings.selectedAircraftRingThicknessPx ?? SIM_SETTINGS_DEFAULTS.selectedAircraftRingThicknessPx);
     syncSimulationLabelEditorControlsFromState();
 }
 
@@ -7954,6 +8672,12 @@ function applySimulationSettingsFromControls() {
     const isHex6 = (s) => /^#[0-9a-fA-F]{6}$/.test((s || '').toString().trim());
     simulationSettings.probingHighlightColor = isHex6(ph?.value) ? ph.value : SIM_SETTINGS_DEFAULTS.probingHighlightColor;
     simulationSettings.probingDimColor = isHex6(pd?.value) ? pd.value : SIM_SETTINGS_DEFAULTS.probingDimColor;
+
+    const srCol = document.getElementById('simulationSelectedAircraftRingColor');
+    const srTh = document.getElementById('simulationSelectedAircraftRingThickness');
+    simulationSettings.selectedAircraftRingColor = isHex6(srCol?.value) ? srCol.value : SIM_SETTINGS_DEFAULTS.selectedAircraftRingColor;
+    const rt = parseInt(srTh?.value, 10);
+    simulationSettings.selectedAircraftRingThicknessPx = (Number.isFinite(rt) && rt >= 1 && rt <= 12) ? rt : SIM_SETTINGS_DEFAULTS.selectedAircraftRingThicknessPx;
 
     applySimulationLabelEditorControlsToState();
 }
@@ -8789,7 +9513,7 @@ function initSimulationCanvas() {
     
     // Add event listeners for zoom and pan
     setupSimulationCanvasInteractions();
-    
+
     // Add resize handler (remove any existing one first)
     window.removeEventListener('resize', handleSimulationResize);
     window.addEventListener('resize', handleSimulationResize);
@@ -9657,10 +10381,34 @@ function setupSimulationCanvasInteractions() {
                     }
                 }
             }
+
+            // Left-click aircraft symbol (not on label box): select for ring highlight
+            {
+                const symHit = getAircraftAtScreenPoint(clickX, clickY);
+                if (symHit && symHit.aircraftId != null) {
+                    const boundsById = new Map(simulationAircraftLabelBounds.map((b) => [b.aircraftId, b]));
+                    const lb = boundsById.get(symHit.aircraftId);
+                    const onLabelRect = lb
+                        && clickX >= lb.x
+                        && clickX <= lb.x + lb.w
+                        && clickY >= lb.y
+                        && clickY <= lb.y + lb.h;
+                    if (!onLabelRect) {
+                        simulationSelectedAircraftId = symHit.aircraftId;
+                        drawSimulationCanvas();
+                        syncAdvancedLabelPanel();
+                        e.preventDefault();
+                        e.stopPropagation();
+                        return;
+                    }
+                }
+            }
             
             // If label move is configured to left click, label drag has already been handled above.
 
-            // Otherwise, start dragging
+            // Otherwise, start dragging (map pan) — clear aircraft selection
+            simulationSelectedAircraftId = null;
+            syncAdvancedLabelPanel();
             isDragging = true;
             dragStartX = e.clientX;
             dragStartY = e.clientY;
@@ -12350,6 +13098,20 @@ function drawSimulationCanvas() {
             simulationCtx.fill();
             simulationCtx.stroke();
 
+            if (simulationSelectedAircraftId != null && String(ac.id) === String(simulationSelectedAircraftId)) {
+                const ringColor = simulationSettings?.selectedAircraftRingColor ?? SIM_SETTINGS_DEFAULTS.selectedAircraftRingColor;
+                const thick = Math.max(1, Math.min(12, parseInt(simulationSettings?.selectedAircraftRingThicknessPx, 10) || SIM_SETTINGS_DEFAULTS.selectedAircraftRingThicknessPx));
+                const gap = 2;
+                const ringR = rPx + gap + thick / 2;
+                simulationCtx.save();
+                simulationCtx.beginPath();
+                simulationCtx.arc(x, y, ringR, 0, Math.PI * 2);
+                simulationCtx.strokeStyle = ringColor;
+                simulationCtx.lineWidth = thick;
+                simulationCtx.stroke();
+                simulationCtx.restore();
+            }
+
             // Trajectory + ETA estimates (toggled with middle-click on callsign)
             if (simulationTrajectoryAircraftIds && simulationTrajectoryAircraftIds.has(ac.id)) {
                 simulationCtx.save();
@@ -12358,7 +13120,8 @@ function drawSimulationCanvas() {
                 // Ensure track cache exists even in heading-nav (position may be served from headingNavStates,
                 // which bypasses the normal cache builder in getAircraftPositionAtRadarUpdate()).
                 try {
-                    if (!ac._trackCache || ac._trackCache.n !== pts.length) {
+                    const trajGeomSig = getAircraftPointsGeometrySignature(ac);
+                    if (!ac._trackCache || ac._trackCache.geomSig !== trajGeomSig) {
                         const legsNm = [];
                         const cumNm = [0];
                         let sum = 0;
@@ -12371,7 +13134,7 @@ function drawSimulationCanvas() {
                             sum += leg;
                             cumNm.push(sum);
                         }
-                        ac._trackCache = { n: pts.length, legsNm, cumNm, totalNm: sum };
+                        ac._trackCache = { n: pts.length, legsNm, cumNm, totalNm: sum, geomSig: trajGeomSig };
                     }
                 } catch (e) {}
 
@@ -12648,6 +13411,13 @@ function drawSimulationCanvas() {
             try {
                 // Clean up runtime sets
                 simulationTrajectoryAircraftIds = new Set(Array.from(simulationTrajectoryAircraftIds || []).filter(id => !removeAircraftIds.has(id)));
+            } catch (e) {}
+            try {
+                const sel = simulationSelectedAircraftId;
+                if (sel != null && [...removeAircraftIds].some(rid => String(rid) === String(sel))) {
+                    simulationSelectedAircraftId = null;
+                    syncAdvancedLabelPanel();
+                }
             } catch (e) {}
         }
 
@@ -13345,6 +14115,10 @@ function drawSimulationCanvas() {
                 }
                 simulationCtx.restore();
             }
+        }
+
+        if (simulationSelectedAircraftId != null) {
+            try { refreshAdvancedLabelPanelBody(); } catch (e) {}
         }
         
     } catch (error) {
@@ -15451,6 +16225,10 @@ function renderSectorAirportsList() {
 document.addEventListener('DOMContentLoaded', async function() {
     installHostSessionAbandonHandlers();
     installHostAutoPauseWhenTabHidden();
+    try {
+        installAdvancedLabelPanelDrag();
+        installAdvancedLabelPanelResizeClamp();
+    } catch (e) {}
     // Load shared data from server (available to all computers)
     await Promise.all([
         loadSectorsFromServer(),

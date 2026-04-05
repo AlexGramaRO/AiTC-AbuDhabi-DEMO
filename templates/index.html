@@ -967,6 +967,18 @@
                         <div class="sim-alv-picker-header">RWY</div>
                         <div id="simulationRwyPickerList" class="sim-alv-picker-list"></div>
                     </div>
+                    <div id="simulationAdvancedLabel" class="sim-advanced-label" style="display:none;" aria-hidden="true" role="dialog" aria-labelledby="simulationAdvancedLabelTitle">
+                        <div class="sim-advanced-label-header" id="simulationAdvancedLabelHeader" title="Drag to move">
+                            <span class="sim-advanced-label-title" id="simulationAdvancedLabelTitle">Advanced Label</span>
+                            <span class="sim-advanced-label-flight" id="simulationAdvancedLabelFlight"></span>
+                        </div>
+                        <div class="sim-advanced-label-body" id="simulationAdvancedLabelBody">
+                            <div class="sim-advanced-label-columns">
+                                <div class="sim-advanced-label-left" id="simulationAdvancedLabelLeft" aria-label="Label fields"></div>
+                                <div class="sim-advanced-label-right" id="simulationAdvancedLabelRight" aria-label="Route and extra data"></div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -1077,6 +1089,20 @@
                         </div>
                     </div>
                     <div class="hint-text">Only active while selecting XLV: highlights matching aircraft and greys the rest.</div>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Selected aircraft</label>
+                    <div class="sim-probing-row">
+                        <label class="sim-probing-color">
+                            <span>Ring color</span>
+                            <input type="color" id="simulationSelectedAircraftRingColor" />
+                        </label>
+                        <label class="sim-probing-color sim-selected-aircraft-thickness">
+                            <span>Ring thickness (px)</span>
+                            <input type="range" id="simulationSelectedAircraftRingThickness" min="1" max="12" step="1" value="3" />
+                        </label>
+                    </div>
+                    <div class="hint-text">Left-click the aircraft symbol (circle, not the label) to highlight; click empty map to clear.</div>
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="simulationZoomSensitivity">Zoom sensitivity</label>
