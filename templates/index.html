@@ -924,6 +924,10 @@
                                 <button class="btn btn-secondary" id="simulationColorsBtn">COLORS</button>
                                 <button class="btn btn-secondary" id="simulationMapBtn">MAP</button>
                                 <button class="btn btn-secondary" id="simulationSettingsBtn" type="button">SIM Settings</button>
+                                <label class="sim-host-atc-scope" title="Single-user: restrict flight-status (CIN) to one ATC sector, or ALL SECTORS. Joiners use the sector chosen when joining.">
+                                    <span class="sim-host-atc-scope-label">Sector</span>
+                                    <select id="simulationHostAtcScopeSelect" class="sim-host-atc-scope-select" aria-label="Your ATC sector for flight status"></select>
+                                </label>
                                 <div class="sim-spv-controls" aria-label="Speed vector controls">
                                     <button class="btn btn-secondary sim-spv-step" id="spvMinusBtn">-</button>
                                     <button class="btn btn-secondary sim-spv-toggle" id="spvToggleBtn">
@@ -966,6 +970,10 @@
                     <div id="simulationRwyPicker" class="sim-alv-picker" style="display:none;">
                         <div class="sim-alv-picker-header">RWY</div>
                         <div id="simulationRwyPickerList" class="sim-alv-picker-list"></div>
+                    </div>
+                    <div id="simulationFlightStatusPopup" class="sim-alv-picker sim-flight-status-popup" style="display:none;" aria-hidden="true" aria-labelledby="simulationFlightStatusPopupTitle">
+                        <div id="simulationFlightStatusPopupTitle" class="sim-alv-picker-header"></div>
+                        <div id="simulationFlightStatusPopupList" class="sim-alv-picker-list"></div>
                     </div>
                     <div id="simulationAdvancedLabel" class="sim-advanced-label" style="display:none;" aria-hidden="true" role="dialog" aria-labelledby="simulationAdvancedLabelTitle">
                         <div class="sim-advanced-label-header" id="simulationAdvancedLabelHeader" title="Drag to move">

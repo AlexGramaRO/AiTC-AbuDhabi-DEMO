@@ -35,6 +35,13 @@ PP_VERTICAL_KEYS = frozenset()
 _pp_lateral_by_session = {}
 PP_LATERAL_CMD_TYPES = frozenset({'DCT', 'HDG', 'DCT_PATH', 'APPLY_PATH', 'ALV', 'SPD'})
 
+# ATM (air traffic management display) trajectory: first EXE joiner is master id; patches are merged for
+# EXE/PLN/INSTR/EVAL/OBS clients only. FMS/host + PP remain separate (host state + pp-lateral).
+_atm_trajectory_lock = threading.RLock()
+_atm_trajectory_by_session = {}  # session_id -> { 'masterClientId': str|None, 'patches': { aid: dict } }
+# HOST: host pushes FMS-aligned ATM patches after waypoint progression / PP lateral (joiners merge via GET state.atmTrajectory).
+ATM_TRAJECTORY_DL_ROLES = frozenset({'EXE', 'PLN', 'INSTR', 'EVAL', 'OBS', 'HOST'})
+
 # Directory for shared data (sectors/exercises) - same for all clients
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
 SECTORS_FILE = os.path.join(DATA_DIR, 'sectors.json')
@@ -149,6 +156,22 @@ def _remove_session_and_cleanup(session_id):
     with _pp_vertical_lock:
         _pp_vertical_by_session.pop(session_id, None)
         _pp_lateral_by_session.pop(session_id, None)
+    with _atm_trajectory_lock:
+        _atm_trajectory_by_session.pop(session_id, None)
+
+
+def _merge_atm_into_state(session_id, state_out):
+    """Attach ATM display trajectory (non-FMS) for DL clients; PP/host ignore when merging client-side."""
+    if not isinstance(state_out, dict):
+        return
+    with _atm_trajectory_lock:
+        bucket = _atm_trajectory_by_session.get(session_id)
+    if not bucket:
+        return
+    state_out['atmTrajectory'] = {
+        'masterClientId': bucket.get('masterClientId'),
+        'patches': copy.deepcopy(bucket.get('patches') or {}),
+    }
 
 
 def _prune_stale_host_sessions():
@@ -471,6 +494,11 @@ def api_claim_join_slot(session_id):
             conn.commit()
 
         _join_slots_run(work)
+        if role == 'EXE':
+            with _atm_trajectory_lock:
+                b = _atm_trajectory_by_session.setdefault(session_id, {'masterClientId': None, 'patches': {}})
+                if not b.get('masterClientId'):
+                    b['masterClientId'] = client_id
         return jsonify({'ok': True})
     except JoinSlotClaimConflict:
         return jsonify({'ok': False, 'error': 'Role already taken'}), 409
@@ -738,11 +766,85 @@ def api_update_session_state(session_id):
     _join_slots_prune_stale_global()
     try:
         body = request.get_json(force=True, silent=True) or {}
+        prev_state = s.get('state') or {}
+        if isinstance(prev_state, dict) and isinstance(body, dict):
+            if 'trajectoryAircraftIds' not in body and 'trajectoryAircraftIds' in prev_state:
+                body['trajectoryAircraftIds'] = prev_state['trajectoryAircraftIds']
         s['state'] = body
         s['lastHostActivityAt'] = time.time()
         return jsonify({'ok': True})
     except Exception as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
+
+
+@app.route('/api/sessions/<session_id>/trajectory-toggle', methods=['POST'])
+def api_trajectory_toggle(session_id):
+    """Toggle middle-click trajectory overlay for an aircraft (shared across all session clients)."""
+    s = _sessions.get(session_id)
+    if not s:
+        return jsonify({'ok': False, 'error': 'Session not found'}), 404
+    st = s.get('state')
+    # Never create a minimal state dict here — that would wipe simulationData until the next host PUT.
+    if not isinstance(st, dict) or not st.get('simulationData'):
+        return jsonify({'ok': False, 'error': 'Session state not ready (host must push state first)'}), 409
+    body = request.get_json(force=True, silent=True) or {}
+    aid = body.get('aircraftId')
+    force_off = bool(body.get('forceOff'))
+    ids = []
+    raw = st.get('trajectoryAircraftIds')
+    if isinstance(raw, list):
+        ids = list(raw)
+    key_set = {str(x) for x in ids}
+    aid_str = str(aid)
+    if force_off or aid_str in key_set:
+        ids = [x for x in ids if str(x) != aid_str]
+    else:
+        ids.append(aid)
+    st['trajectoryAircraftIds'] = ids
+    s['lastHostActivityAt'] = time.time()
+    return jsonify({'ok': True, 'trajectoryAircraftIds': ids})
+
+
+@app.route('/api/sessions/<session_id>/atm-trajectory', methods=['POST'])
+def api_atm_trajectory_patch(session_id):
+    """ATM display trajectory edits from EXE/PLN/INSTR/EVAL/OBS (not FMS). Merges into session bucket; GET state.atmTrajectory
+    fans out to every joiner (including the first EXE client id in masterClientId). Same path for XLV (exitLevelFl), transfer
+    metadata (transferFromAtcSectorId, transferToSectorNameNorm, transferReceiverAssumed), and flight status (exeFlightStatus,
+    etc.) so TOU/TIN/ASSUME/COU/UOU stay aligned across all connected DL positions."""
+    if session_id not in _sessions:
+        return jsonify({'ok': False, 'error': 'Session not found'}), 404
+    body = request.get_json(force=True, silent=True) or {}
+    role = (body.get('role') or '').strip().upper()
+    client_id = (body.get('clientId') or '').strip()
+    if role == 'HOST':
+        client_id = client_id or 'host'
+    patches_in = body.get('patches')
+    if not client_id:
+        return jsonify({'ok': False, 'error': 'clientId required'}), 400
+    if role == 'PP':
+        return jsonify({'ok': False, 'error': 'PP uses host FMS (pp-lateral), not ATM'}), 400
+    if role not in ATM_TRAJECTORY_DL_ROLES:
+        return jsonify({'ok': False, 'error': 'Invalid role'}), 400
+    if not isinstance(patches_in, dict):
+        return jsonify({'ok': False, 'error': 'patches object required'}), 400
+    with _atm_trajectory_lock:
+        bucket = _atm_trajectory_by_session.setdefault(session_id, {'masterClientId': None, 'patches': {}})
+        out = bucket['patches']
+        for aid, patch in patches_in.items():
+            if patch is None:
+                out.pop(str(aid), None)
+                continue
+            if not isinstance(patch, dict):
+                continue
+            sid = str(aid)
+            if sid in out and isinstance(out[sid], dict):
+                merged = copy.deepcopy(out[sid])
+                merged.update(patch)
+                out[sid] = merged
+            else:
+                out[sid] = copy.deepcopy(patch)
+    _sessions[session_id]['lastHostActivityAt'] = time.time()
+    return jsonify({'ok': True})
 
 
 @app.route('/api/sessions/<session_id>', methods=['GET'])
@@ -758,6 +860,7 @@ def api_get_session(session_id):
     _join_slots_prune_stale_global()
     state_out = copy.deepcopy(state)
     _merge_pp_vertical_into_state(session_id, state_out)
+    _merge_atm_into_state(session_id, state_out)
     return jsonify({
         'id': s['id'],
         'name': s.get('name', ''),
