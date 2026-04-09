@@ -1616,6 +1616,11 @@ function shouldIgnoreJoinerIncomingState(state) {
     return false;
 }
 
+/** After ATM lateral is bootstrapped, DL uses only ATM + host lat/lon — not host FMS next/traveledNm. */
+function joinerAtmLateralLocked(ac) {
+    return !!(ac && ac._atmLateralLocked);
+}
+
 /** Last known host radar frame per aircraft — used when a poll omits _display* so we never fall back to local route math. */
 function syncJoinerHeldDisplayFromAircraft(ac) {
     if (!simulationJoinedSessionId || !ac) return;
@@ -1623,11 +1628,17 @@ function syncJoinerHeldDisplayFromAircraft(ac) {
         ac._joinerHeldDisplayLat = ac._displayLat;
         ac._joinerHeldDisplayLon = ac._displayLon;
         ac._joinerHeldDisplayGs = ac._displayGs;
-        ac._joinerHeldDisplayNext = ac._displayNext;
+        if (!isJoinerAtmDisplayClient()) {
+            ac._joinerHeldDisplayNext = ac._displayNext;
+        } else {
+            delete ac._joinerHeldDisplayNext;
+        }
         ac._joinerHeldDisplayLastUpdateSimSec = ac._displayLastUpdateSimSec;
     }
-    if (ac._displayTraveledNm != null && isFinite(Number(ac._displayTraveledNm))) {
+    if (!isJoinerAtmDisplayClient() && ac._displayTraveledNm != null && isFinite(Number(ac._displayTraveledNm))) {
         ac._joinerHeldDisplayTraveledNm = Number(ac._displayTraveledNm);
+    } else if (isJoinerAtmDisplayClient()) {
+        delete ac._joinerHeldDisplayTraveledNm;
     }
 }
 
@@ -1656,11 +1667,39 @@ function preserveJoinerHeldDisplayAcrossAircraftReplace(prevList, nextList) {
         ac._joinerHeldDisplayLat = h.lat;
         ac._joinerHeldDisplayLon = h.lon;
         ac._joinerHeldDisplayGs = h.gs;
-        ac._joinerHeldDisplayNext = h.next;
-        ac._joinerHeldDisplayLastUpdateSimSec = h.last;
-        if ((ac._displayTraveledNm == null || !isFinite(Number(ac._displayTraveledNm))) && h.traveledNm != null && isFinite(Number(h.traveledNm))) {
-            ac._joinerHeldDisplayTraveledNm = Number(h.traveledNm);
+        if (!isJoinerAtmDisplayClient()) {
+            ac._joinerHeldDisplayNext = h.next;
+        } else {
+            delete ac._joinerHeldDisplayNext;
         }
+        ac._joinerHeldDisplayLastUpdateSimSec = h.last;
+        if (!isJoinerAtmDisplayClient() && (ac._displayTraveledNm == null || !isFinite(Number(ac._displayTraveledNm))) && h.traveledNm != null && isFinite(Number(h.traveledNm))) {
+            ac._joinerHeldDisplayTraveledNm = Number(h.traveledNm);
+        } else if (isJoinerAtmDisplayClient()) {
+            delete ac._joinerHeldDisplayTraveledNm;
+        }
+    });
+}
+
+/** After session JSON replace, keep _atmLateralLocked on the new aircraft row objects. */
+function preserveJoinerAtmLateralLockAcrossAircraftReplace(prevList, nextList) {
+    if (!simulationJoinedSessionId || !Array.isArray(prevList) || !Array.isArray(nextList)) return;
+    const lockById = new Map();
+    prevList.forEach((ac) => {
+        if (ac && ac.id != null && ac._atmLateralLocked) lockById.set(ac.id, true);
+    });
+    nextList.forEach((ac) => {
+        if (ac && ac.id != null && lockById.get(ac.id)) ac._atmLateralLocked = true;
+    });
+}
+
+/** EXE/PLN/INSTR/EVAL/OBS: never use host FMS _displayNext / _displayTraveledNm — reporting is display-trajectory + host lat/lon only. */
+function stripJoinerAtmDisplayHostFmsReportingFields() {
+    if (!isJoinerAtmDisplayClient() || !window.simulationData?.aircraft) return;
+    window.simulationData.aircraft.forEach((ac) => {
+        if (!ac) return;
+        delete ac._displayNext;
+        delete ac._displayTraveledNm;
     });
 }
 
@@ -1728,7 +1767,6 @@ function getAircraftPositionAtRadarUpdate(ac, simSec, radarSec) {
             const spawnJ = parseInt(ac.spawnTimeSec, 10) || 0;
             const hostSec = Math.floor(getEffectiveSimulationSimTimeMs() / 1000);
             if (!Number.isFinite(hostSec) || hostSec < spawnJ) return null;
-            const next = ac._displayNext || ac._joinerHeldDisplayNext || null;
             const gsUse = (ac._displayGs != null && isFinite(ac._displayGs))
                 ? ac._displayGs
                 : ((ac._joinerHeldDisplayGs != null && isFinite(ac._joinerHeldDisplayGs)) ? ac._joinerHeldDisplayGs : 200);
@@ -1737,16 +1775,32 @@ function getAircraftPositionAtRadarUpdate(ac, simSec, radarSec) {
                 : ((ac._joinerHeldDisplayLastUpdateSimSec != null && isFinite(ac._joinerHeldDisplayLastUpdateSimSec))
                     ? Number(ac._joinerHeldDisplayLastUpdateSimSec)
                     : null);
+            // EXE/PLN/INSTR/EVAL/OBS: position reports = displayed trajectory (middle-click polyline) + host lat/lon only.
+            if (isJoinerAtmDisplayClient()) {
+                const rep = computeJoinerDisplayTrajectoryPositionReport(ac, lat, lon);
+                return {
+                    lat,
+                    lon,
+                    next: rep.next,
+                    gs: gsUse,
+                    traveledNm: rep.traveledNm,
+                    lastUpdateSimSec: curLu
+                };
+            }
+            // PP joiner: host-pushed _display* (FMS) for trajectory/position until host model applies.
             let tNm = 0;
+            let nextOut = null;
+            const next = ac._displayNext || ac._joinerHeldDisplayNext || null;
             if (ac._displayTraveledNm != null && isFinite(Number(ac._displayTraveledNm))) {
                 tNm = Number(ac._displayTraveledNm);
             } else if (ac._joinerHeldDisplayTraveledNm != null && isFinite(Number(ac._joinerHeldDisplayTraveledNm))) {
                 tNm = Number(ac._joinerHeldDisplayTraveledNm);
             }
+            nextOut = next || null;
             return {
                 lat,
                 lon,
-                next: next || null,
+                next: nextOut || null,
                 gs: gsUse,
                 traveledNm: tNm,
                 lastUpdateSimSec: curLu
@@ -1980,6 +2034,12 @@ function getAircraftPositionAlongTrackAtDistanceNm(ac, distNm) {
     const f = (d - segStartNm) / segLenNm;
     const pi = interpolateGreatCircle(p0.lat, p0.lon, p1.lat, p1.lon, f);
     return { lat: pi.lat, lon: pi.lon };
+}
+
+/** Joiner DL: advance along the same polyline as middle-click / ATM display (not raw ac.points / host FMS). */
+function getAircraftPositionAlongTrackAtDistanceNmFromPoints(pts, distNm) {
+    if (!Array.isArray(pts) || pts.length < 1) return null;
+    return getAircraftPositionAlongTrackAtDistanceNm({ points: pts, _trackCache: null }, distNm);
 }
 
 /** Arbitrary great-circle polyline (e.g. middle-click trajectory: current pos → remaining waypoints). */
@@ -3101,8 +3161,8 @@ function postJoinerAtmTrajectoryVerticalFields(ac, fields) {
  * @param opts.skipVerticalForPp When true, omit keys in JOINER_SYNC_VERTICAL_KEYS (EXE+PP same sector).
  * @param opts.skipExitLevelFl When true, omit exitLevelFl (host sync must not push XLV — host never merges ATM bucket into ac,
  *   so ac.exitLevelFl would stay spawn rlv and overwrite deliberate joiner XLV on the server).
- * @param opts.skipPointsForHostSync When true, omit points (host FMS must not overwrite EXE/ATM display route on each position sync;
- *   EXE display geometry lives in joinerExeAircraftPatches on the joiner).
+ * @param opts.skipPointsForHostSync When true, omit points (host FMS must not overwrite session ATM on each position sync;
+ *   canonical lateral is state.atmTrajectory.patches[].points after bootstrap; joiners sync ac.points from GET).
  */
 function buildAtmTrajectoryPatchObjectFromAircraft(ac, opts) {
     const o = opts && typeof opts === 'object' ? opts : {};
@@ -3264,15 +3324,8 @@ function mergeAtmTrajectoryFromSessionState(state) {
         let nextSig = '';
         if (p && typeof p === 'object') {
             try {
+                // Full server patch including points — canonical ATM lateral for all DL sectors (EXE/PLN/INSTR/EVAL/OBS).
                 ac._atmTrajectoryPatch = JSON.parse(JSON.stringify(p));
-                // Do not keep server bucket points on the patch when this client owns the display polyline in joinerExeAircraftPatches
-                // (bucket may still carry host FMS geometry from before host skipPointsForHostSync or shallow-merge retention).
-                if (isJoinerAtmTrajectoryEditor() && joinerExeAircraftPatches) {
-                    const lp = joinerExeAircraftPatches[key];
-                    if (lp && Array.isArray(lp.points) && lp.points.length && ac._atmTrajectoryPatch && typeof ac._atmTrajectoryPatch === 'object') {
-                        delete ac._atmTrajectoryPatch.points;
-                    }
-                }
                 nextSig = atmTrajectoryPatchSignature(ac._atmTrajectoryPatch);
                 applyAtmFlightMetadataFromPatchToAircraft(ac, p);
             } catch (e) {
@@ -3286,21 +3339,113 @@ function mergeAtmTrajectoryFromSessionState(state) {
     }
 }
 
+/**
+ * After mergeAtmTrajectoryFromSessionState: apply server bucket points to ac.points so every sector/browser matches.
+ * Skips aircraft with a pending trajectory POST (local edit not yet on server).
+ */
+function syncCanonicalAtmPointsFromServerPatches(state) {
+    if (!isJoinerAtmDisplayClient() || !state || !state.atmTrajectory || !state.atmTrajectory.patches) return;
+    const patches = state.atmTrajectory.patches;
+    const list = window.simulationData?.aircraft;
+    if (!Array.isArray(list)) return;
+    for (const ac of list) {
+        if (!ac || ac.id == null) continue;
+        const key = String(ac.id);
+        const p = patches[key] ?? patches[ac.id];
+        if (!p || !Array.isArray(p.points) || p.points.length < 1) continue;
+        if (_joinerAtmTrajectoryPostPendingIds && _joinerAtmTrajectoryPostPendingIds.has(key)) continue;
+        try {
+            const ptsClone = JSON.parse(JSON.stringify(p.points));
+            ac.points = ptsClone;
+            ac._trackCache = null;
+            ac.routeNavTravelCacheN = null;
+            if (ac.routeNavTraveledNmByUpdateSec instanceof Map) ac.routeNavTraveledNmByUpdateSec.clear();
+            if (isJoinerAtmTrajectoryEditor()) {
+                if (!joinerExeAircraftPatches) joinerExeAircraftPatches = {};
+                joinerExeAircraftPatches[key] = { ...(joinerExeAircraftPatches[key] || {}), points: JSON.parse(JSON.stringify(ptsClone)) };
+            }
+            ac._atmLateralLocked = true;
+        } catch (e) {}
+    }
+}
+
+/**
+ * Host session replace overwrites ac.points with host FMS; re-apply ATM line when lateral is locked.
+ */
+function restoreJoinerLockedAtmPointsAfterHostStateReplace(state) {
+    if (!isJoinerAtmDisplayClient() || !state?.atmTrajectory?.patches) return;
+    const patches = state.atmTrajectory.patches;
+    const list = window.simulationData?.aircraft;
+    if (!Array.isArray(list)) return;
+    for (const ac of list) {
+        if (!ac || ac.id == null || !ac._atmLateralLocked) continue;
+        const key = String(ac.id);
+        const p = patches[key] ?? patches[ac.id];
+        if (p && Array.isArray(p.points) && p.points.length) continue;
+        try {
+            const patchPts = ac._atmTrajectoryPatch && ac._atmTrajectoryPatch.points;
+            if (Array.isArray(patchPts) && patchPts.length) {
+                ac.points = JSON.parse(JSON.stringify(patchPts));
+                ac._trackCache = null;
+                ac.routeNavTravelCacheN = null;
+                if (ac.routeNavTraveledNmByUpdateSec instanceof Map) ac.routeNavTraveledNmByUpdateSec.clear();
+                continue;
+            }
+            if (isJoinerAtmTrajectoryEditor() && joinerExeAircraftPatches) {
+                const lp = joinerExeAircraftPatches[key];
+                if (lp && Array.isArray(lp.points) && lp.points.length) {
+                    ac.points = JSON.parse(JSON.stringify(lp.points));
+                    ac._trackCache = null;
+                    ac.routeNavTravelCacheN = null;
+                    if (ac.routeNavTraveledNmByUpdateSec instanceof Map) ac.routeNavTraveledNmByUpdateSec.clear();
+                }
+            }
+        } catch (e) {}
+    }
+}
+
+/** Joiner DL: route segment index from host lat/lon projected onto displayed trajectory (not host FMS routeProgressIdx). */
+function recomputeJoinerRouteProgressIdxFromAtm(ac) {
+    if (!isJoinerAtmDisplayClient() || !ac) return;
+    const seq = getAircraftForAtmTrajectorySequence(ac);
+    const pts = seq && seq.points;
+    if (!Array.isArray(pts) || pts.length < 2) return;
+    const lat = (ac._displayLat != null && isFinite(ac._displayLat)) ? ac._displayLat : ac._joinerHeldDisplayLat;
+    const lon = (ac._displayLon != null && isFinite(ac._displayLon)) ? ac._displayLon : ac._joinerHeldDisplayLon;
+    if (!isFinite(lat) || !isFinite(lon)) return;
+    const tNm = computeTraveledNmAlongRouteToClosestPoint(pts, lat, lon);
+    if (!isFinite(tNm)) return;
+    const tmp = { points: pts, _trackCache: null };
+    buildTrackCacheForAircraftPointsIfNeeded(tmp);
+    const cache = tmp._trackCache;
+    if (!cache || !Array.isArray(cache.cumNm) || !Array.isArray(cache.legsNm) || !cache.legsNm.length) return;
+    const total = cache.totalNm;
+    if (!isFinite(total) || total <= 0) return;
+    let segIdx = 0;
+    for (let i = 0; i < cache.legsNm.length; i++) {
+        const s0 = cache.cumNm[i];
+        const s1 = cache.cumNm[i + 1];
+        if (tNm >= s0 && tNm <= s1) {
+            segIdx = i;
+            break;
+        }
+    }
+    ac.routeProgressIdx = Math.max(0, Math.min(pts.length - 2, segIdx));
+}
+
 /** ATM display geometry (non-FMS) for sector sequence and trajectory overlay on DL clients. */
 function getAircraftForAtmTrajectorySequence(ac) {
     if (!isJoinerAtmDisplayClient() || !ac) return ac;
     const p = ac._atmTrajectoryPatch;
     if (!p || typeof p !== 'object') return ac;
     let pts = null;
-    if (isJoinerAtmTrajectoryEditor() && joinerExeAircraftPatches) {
+    if (Array.isArray(p.points) && p.points.length) {
+        pts = p.points;
+    } else if (isJoinerAtmTrajectoryEditor() && joinerExeAircraftPatches) {
         const lp = joinerExeAircraftPatches[String(ac.id)];
-        if (lp && Array.isArray(lp.points) && lp.points.length && Array.isArray(ac.points) && ac.points.length) {
-            pts = ac.points;
-        }
+        if (lp && Array.isArray(lp.points) && lp.points.length) pts = lp.points;
     }
-    if (!pts || !pts.length) {
-        pts = Array.isArray(p.points) && p.points.length ? p.points : ac.points;
-    }
+    if (!pts || !pts.length) pts = ac.points;
     if (!Array.isArray(pts) || pts.length < 1) return ac;
     return { ...ac, ...p, points: pts };
 }
@@ -3308,6 +3453,53 @@ function getAircraftForAtmTrajectorySequence(ac) {
 /** DCT left-click list + right-click path mode: same trajectory as ATM overlay on joiner EXE/PLN/INSTR/EVAL/OBS. */
 function getAircraftForDctTrajectoryUi(ac) {
     return getAircraftForAtmTrajectorySequence(ac);
+}
+
+/**
+ * DL joiners: "next" reporting fix from current ATM polyline + host aircraft position (not host FMS / _displayNext).
+ */
+function computeJoinerAtmNextFromDisplayPosition(ac, lat, lon) {
+    if (!isJoinerAtmDisplayClient() || !ac || !isFinite(lat) || !isFinite(lon)) return null;
+    const seq = getAircraftForAtmTrajectorySequence(ac);
+    const pts = seq && seq.points;
+    if (!Array.isArray(pts) || pts.length < 2) return null;
+    const along = computeTraveledNmAlongRouteToClosestPoint(pts, lat, lon);
+    const tmp = { points: pts, _trackCache: null };
+    buildTrackCacheForAircraftPointsIfNeeded(tmp);
+    const cache = tmp._trackCache;
+    if (!cache || !isFinite(cache.totalNm) || cache.totalNm <= 0 || !Array.isArray(cache.legsNm) || !Array.isArray(cache.cumNm)) return null;
+    let segIdx = 0;
+    for (let i = 0; i < cache.legsNm.length; i++) {
+        const s0 = cache.cumNm[i];
+        const s1 = cache.cumNm[i + 1];
+        if (along >= s0 && along <= s1) {
+            segIdx = i;
+            break;
+        }
+    }
+    const nextIdx = segIdx + 1;
+    if (nextIdx >= pts.length) return null;
+    const p1 = pts[nextIdx];
+    if (!p1 || !isFinite(p1.lat) || !isFinite(p1.lon)) return null;
+    return { lat: p1.lat, lon: p1.lon, name: (p1.name || '').toString() };
+}
+
+/**
+ * EXE/PLN/INSTR/EVAL/OBS joiners: next fix + along-track NM from the displayed trajectory only (same polyline as
+ * middle-click overlay). Uses host lat/lon only for where the aircraft is; ignores HOST/PP _displayNext / _displayTraveledNm.
+ */
+function computeJoinerDisplayTrajectoryPositionReport(ac, lat, lon) {
+    if (!isJoinerAtmDisplayClient() || !ac || !isFinite(lat) || !isFinite(lon)) {
+        return { next: null, traveledNm: 0 };
+    }
+    const seq = getAircraftForAtmTrajectorySequence(ac);
+    const pts = seq && seq.points;
+    if (!Array.isArray(pts) || pts.length < 2) {
+        return { next: null, traveledNm: 0 };
+    }
+    const tNm = computeTraveledNmAlongRouteToClosestPoint(pts, lat, lon);
+    const next = computeJoinerAtmNextFromDisplayPosition(ac, lat, lon);
+    return { next: next || null, traveledNm: isFinite(tNm) ? Math.max(0, tNm) : 0 };
 }
 
 /** Wall-clock delay after EXE ALV picker input before comparing ALV to Mode-S FL (debug log + label flash). */
@@ -3856,6 +4048,7 @@ function clearJoinerExeAircraftPatches() {
         (window.simulationData?.aircraft || []).forEach((ac) => {
             if (ac && '_atmTrajectoryPatch' in ac) delete ac._atmTrajectoryPatch;
             if (ac && '_atmTrajectoryPatchSig' in ac) delete ac._atmTrajectoryPatchSig;
+            if (ac && '_atmLateralLocked' in ac) delete ac._atmLateralLocked;
             clearAtmSectorSequenceCachesForAircraft(ac);
         });
     } catch (e) {}
@@ -3874,6 +4067,7 @@ function captureJoinerExePatchFromAircraft(ac) {
     const p = buildAtmTrajectoryPatchObjectFromAircraft(ac, { skipVerticalForPp: isSimulationExeWithPpAircraftRestrictions() });
     if (!p || !Object.keys(p).length) return;
     joinerExeAircraftPatches[id] = p;
+    if (Array.isArray(p.points) && p.points.length) ac._atmLateralLocked = true;
     clearAtmSectorSequenceCachesForAircraft(ac);
     schedulePostAtmTrajectoryPatches(id);
 }
@@ -3909,6 +4103,9 @@ function applyJoinerExePatchesAfterStateSync() {
                 continue;
             }
             if (k === 'points' && Array.isArray(v)) {
+                if (joinerAtmLateralLocked(ac)) continue;
+                const patchPts = ac._atmTrajectoryPatch && ac._atmTrajectoryPatch.points;
+                if (Array.isArray(patchPts) && patchPts.length > 0) continue;
                 try {
                     ac.points = JSON.parse(JSON.stringify(v));
                     ac._trackCache = null;
@@ -3917,6 +4114,7 @@ function applyJoinerExePatchesAfterStateSync() {
                 } catch (e) {}
                 continue;
             }
+            if (ac._atmLateralLocked && k === 'routeProgressIdx') continue;
             ac[k] = v;
         }
     }
@@ -4215,8 +4413,12 @@ function applySessionState(state) {
         const prevSimData = window.simulationData;
         window.simulationData = state.simulationData;
         if (simulationJoinedSessionId && prevSimData && Array.isArray(prevSimData.aircraft) && window.simulationData && Array.isArray(window.simulationData.aircraft)) {
+            preserveJoinerAtmLateralLockAcrossAircraftReplace(prevSimData.aircraft, window.simulationData.aircraft);
             preserveJoinerHeldDisplayAcrossAircraftReplace(prevSimData.aircraft, window.simulationData.aircraft);
         }
+    }
+    if (simulationJoinedSessionId && isJoinerAtmDisplayClient() && window.simulationData && Array.isArray(window.simulationData.aircraft)) {
+        stripJoinerAtmDisplayHostFmsReportingFields();
     }
     if (state.simulationSimTimeMs != null && !simulationJoinedSessionId) simulationSimTimeMs = state.simulationSimTimeMs;
     if (state.simulationIsPaused != null) simulationIsPaused = state.simulationIsPaused;
@@ -4240,9 +4442,16 @@ function applySessionState(state) {
         });
     }
     stripIncomingSpeedSelectionForExeJoiner();
+    mergeAtmTrajectoryFromSessionState(state);
+    syncCanonicalAtmPointsFromServerPatches(state);
+    restoreJoinerLockedAtmPointsAfterHostStateReplace(state);
     ensureJoinerExeBaselinePatchForEachAircraft();
     applyJoinerExePatchesAfterStateSync();
-    mergeAtmTrajectoryFromSessionState(state);
+    if (simulationJoinedSessionId && window.simulationData && Array.isArray(window.simulationData.aircraft)) {
+        window.simulationData.aircraft.forEach((ac) => {
+            if (ac && isJoinerAtmDisplayClient()) recomputeJoinerRouteProgressIdxFromAtm(ac);
+        });
+    }
     if (simulationJoinedSessionId && window.simulationData && Array.isArray(window.simulationData.aircraft)) {
         window.simulationData.aircraft.forEach(ac => {
             syncJoinerHeldDisplayFromAircraft(ac);
@@ -4498,7 +4707,11 @@ function applySessionStateAndOpenSimAsJoiner(sessionId, joinOpts = null) {
                 applySessionState(data.state);
                 updateSimulationClockUI();
                 updateSimulationSpeedStatusUI();
-                if (document.getElementById('simulationModal')?.classList.contains('active')) drawSimulationCanvas();
+                const modalActive = document.getElementById('simulationModal')?.classList.contains('active');
+                // Joiner DL: avoid stacking a full redraw on top of label-drag rAF work (main-thread contention + twitching).
+                if (modalActive && !(simulationIsDraggingAircraftLabel && isJoinerAtmDisplayClient())) {
+                    drawSimulationCanvas();
+                }
             }).catch(() => {});
         }, MULTIPLAYER_STATE_SYNC_INTERVAL_MS);
     }).catch(err => {
@@ -5125,6 +5338,8 @@ let simulationIsDraggingAircraftLabel = false;
 let simulationDraggingAircraftId = null;
 let simulationLabelDragAnchorX = 0;
 let simulationLabelDragAnchorY = 0;
+/** Coalesce canvas redraws during label drag to one per animation frame (reduces jank with many aircraft). */
+let simulationLabelDragDrawRafId = null;
 let simulationHoveredAircraftLabelId = null;
 let simulationLabelZOrder = []; // aircraftId[] (last = topmost)
 let simulationAircraftScreenStates = []; // [{aircraftId, x, y, lat, lon}]
@@ -6503,7 +6718,9 @@ function getLabelLayoutLinesForAircraft(ac, state, opts = {}) {
     };
 
     const exitWaypointName = () => {
-        const pts = ac?.points || [];
+        const pts = (simulationJoinedSessionId && isJoinerAtmDisplayClient())
+            ? (getAircraftForAtmTrajectorySequence(ac)?.points || [])
+            : (ac?.points || []);
         for (let i = pts.length - 1; i >= 0; i--) {
             const n = (pts[i]?.name || '').trim();
             if (n) return n.toUpperCase();
@@ -6651,7 +6868,9 @@ function getLabelLayoutDisplayValueForField(ac, state, field) {
     const gsStr = (gsForLabel != null && isFinite(gsForLabel)) ? String(gsForLabel) : '';
 
     const exitWaypointName = () => {
-        const pts = ac?.points || [];
+        const pts = (simulationJoinedSessionId && isJoinerAtmDisplayClient())
+            ? (getAircraftForAtmTrajectorySequence(ac)?.points || [])
+            : (ac?.points || []);
         for (let i = pts.length - 1; i >= 0; i--) {
             const n = (pts[i]?.name || '').trim();
             if (n) return n.toUpperCase();
@@ -7303,7 +7522,9 @@ function getLabelLayoutSegmentsForAircraft(ac, state, opts = {}) {
         return Number.isFinite(kiasNorm) ? Math.round(kiasNorm) : null;
     };
     const exitWaypointName = () => {
-        const pts = ac?.points || [];
+        const pts = (simulationJoinedSessionId && isJoinerAtmDisplayClient())
+            ? (getAircraftForAtmTrajectorySequence(ac)?.points || [])
+            : (ac?.points || []);
         for (let i = pts.length - 1; i >= 0; i--) {
             const n = (pts[i]?.name || '').trim();
             if (n) return n.toUpperCase();
@@ -11578,7 +11799,12 @@ function setupSimulationCanvasInteractions() {
                     ac.labelOffsetY = dy;
                     ac.labelLeaderOffsetToCenter = true;
                 }
-                drawSimulationCanvas();
+                if (simulationLabelDragDrawRafId == null) {
+                    simulationLabelDragDrawRafId = requestAnimationFrame(() => {
+                        simulationLabelDragDrawRafId = null;
+                        drawSimulationCanvas();
+                    });
+                }
             }
             return;
         }
@@ -11645,9 +11871,14 @@ function setupSimulationCanvasInteractions() {
 
         // End label dragging on mouseup (any button) so it works for left/middle/right selection
         if (simulationIsDraggingAircraftLabel) {
+            if (simulationLabelDragDrawRafId != null) {
+                cancelAnimationFrame(simulationLabelDragDrawRafId);
+                simulationLabelDragDrawRafId = null;
+            }
             simulationIsDraggingAircraftLabel = false;
             simulationDraggingAircraftId = null;
             isDragging = false;
+            drawSimulationCanvas();
             return;
         }
 
@@ -13972,7 +14203,15 @@ function drawSimulationCanvas() {
                 if (hdgPub != null && extraNm != null) {
                     target = projectLatLonByNm(state.lat, state.lon, hdgPub, extraNm);
                 } else if (extraNm != null && isFinite(state.traveledNm)) {
-                    target = getAircraftPositionAlongTrackAtDistanceNm(ac, state.traveledNm + extraNm);
+                    if (simulationJoinedSessionId && isJoinerAtmDisplayClient()) {
+                        const acSeq = getAircraftForAtmTrajectorySequence(ac);
+                        const dpts = acSeq && acSeq.points;
+                        target = (Array.isArray(dpts) && dpts.length >= 2)
+                            ? getAircraftPositionAlongTrackAtDistanceNmFromPoints(dpts, state.traveledNm + extraNm)
+                            : getAircraftPositionAlongTrackAtDistanceNm(ac, state.traveledNm + extraNm);
+                    } else {
+                        target = getAircraftPositionAlongTrackAtDistanceNm(ac, state.traveledNm + extraNm);
+                    }
                 }
 
                 if (target && isFinite(target.lat) && isFinite(target.lon)) {
