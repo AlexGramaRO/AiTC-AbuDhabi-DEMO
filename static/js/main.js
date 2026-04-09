@@ -3039,6 +3039,11 @@ function isJoinerPpClient() {
 const JOIN_ATM_TRAJECTORY_DISPLAY_ROLES = new Set(['EXE', 'PLN', 'INSTR', 'EVAL', 'OBS']);
 const JOIN_ATM_TRAJECTORY_EDITOR_ROLES = new Set(['EXE', 'PLN', 'INSTR', 'EVAL']);
 
+/** Session ATM bucket + explicit POSTs own handoff / ASM; host FMS route sync must not push these (stale TOU/TIN overwrites joiner nulls). */
+const ATM_FLIGHT_METADATA_KEYS = ['transferFromAtcSectorId', 'transferToSectorNameNorm', 'transferReceiverAssumed', 'exeFlightStatus', 'exeFlightStatusAtcSectorId'];
+const ATM_TRANSFER_METADATA_KEYS = ['transferFromAtcSectorId', 'transferToSectorNameNorm', 'transferReceiverAssumed'];
+const ATM_FLIGHT_METADATA_PATCH_KEYS = new Set(ATM_FLIGHT_METADATA_KEYS);
+
 /** Route / FMS lateral geometry only — not flight-status or transfer metadata (those merge separately). */
 const ATM_PATCH_LATERAL_GEOMETRY_KEYS = new Set([
     'points', '_headingNavStatesEntries', 'approachActive',
@@ -3066,6 +3071,10 @@ let _joinerAtmMetadataPostPendingIds = null;
 let _joinerAtmMetadataPostTimer = null;
 /** TIN→ASM on receiving sector: ignore stale GET atmTrajectory until server bucket matches (avoids TIN flash + XLV clobber from metadata POST). */
 let _joinerAtmReceiverAssumeStickyByAid = {};
+/** After sender TOU rollback: prefer joinerExe over stale bucket until GET reflects cleared transfer; cleared on new transfer or when server patch has no outbound handoff. */
+let _joinerAtmTouRollbackPendingByAid = {};
+/** Outbound transfer POST not yet in session bucket: do not copy transfer fields from ac→joinerExe during sync (stale ac would wipe joinerExe TOU before applyJoinerExePatchesAfterStateSync). Cleared when bucket patch p shows active transfer. */
+let _joinerAtmOutboundTransferPostPendingByAid = {};
 /** EXE: only these aircraft ids are POSTed on the next trajectory batch (DCT/route edits must not re-push stale patches for other aircraft). */
 let _joinerAtmTrajectoryPostPendingIds = null;
 
@@ -3186,17 +3195,20 @@ function postJoinerAtmTrajectoryVerticalFields(ac, fields) {
  *   so ac.exitLevelFl would stay spawn rlv and overwrite deliberate joiner XLV on the server).
  * @param opts.skipPointsForHostSync When true, omit points (host FMS must not overwrite session ATM on each position sync;
  *   canonical lateral is state.atmTrajectory.patches[].points after bootstrap; joiners sync ac.points from GET).
+ * @param opts.skipAtmFlightMetadataKeys When true, omit transfer + exeFlightStatus keys (host route sync; use false for explicit rollback/ASM push).
  */
 function buildAtmTrajectoryPatchObjectFromAircraft(ac, opts) {
     const o = opts && typeof opts === 'object' ? opts : {};
     const skipVerticalForPp = !!o.skipVerticalForPp;
     const skipExitLevelFl = !!o.skipExitLevelFl;
     const skipPointsForHostSync = !!o.skipPointsForHostSync;
+    const skipAtmFlightMetadataKeys = !!o.skipAtmFlightMetadataKeys;
     if (!ac || ac.id == null) return null;
     const p = {};
     const copyIfDefined = (k) => {
         if (skipVerticalForPp && JOINER_SYNC_VERTICAL_KEYS.has(k)) return;
         if (skipExitLevelFl && k === 'exitLevelFl') return;
+        if (skipAtmFlightMetadataKeys && ATM_FLIGHT_METADATA_PATCH_KEYS.has(k)) return;
         const v = ac[k];
         if (v !== undefined) p[k] = v;
     };
@@ -3246,12 +3258,16 @@ function scheduleHostAtmTrajectorySyncToServer(ac) {
     }, 200);
 }
 
-function hostPushAtmTrajectoryPatchFromHostNow(ac) {
+function hostPushAtmTrajectoryPatchFromHostNow(ac, opts) {
     if (!simulationSessionId || simulationJoinedSessionId || !ac || ac.id == null) return;
+    const o = opts && typeof opts === 'object' ? opts : {};
+    /** Default true: do not push handoff/ASM keys from host FMS (joiner ATM bucket + explicit rollback control those). */
+    const skipMeta = o.skipAtmFlightMetadataKeys !== false;
     const patch = buildAtmTrajectoryPatchObjectFromAircraft(ac, {
         skipVerticalForPp: false,
         skipExitLevelFl: true,
-        skipPointsForHostSync: true
+        skipPointsForHostSync: true,
+        skipAtmFlightMetadataKeys: skipMeta
     });
     if (!patch || typeof patch !== 'object') return;
     const id = String(ac.id);
@@ -3286,32 +3302,61 @@ function clearAtmSectorSequenceCachesForAircraft(ac) {
     } catch (e) {}
 }
 
+/** EXE editor: keep joinerExeAircraftPatches flight/transfer fields aligned with ac so the next applyJoinerExePatchesAfterStateSync does not restore stale TOU/TIN. */
+function syncJoinerExeAircraftPatchesFlightMetadataFromAircraft(ac) {
+    if (!isJoinerAtmTrajectoryEditor() || !joinerExeAircraftPatches || !ac || ac.id == null) return;
+    const aidStr = String(ac.id);
+    const jp = joinerExeAircraftPatches[aidStr];
+    if (!jp || typeof jp !== 'object') return;
+    const outboundPending = !!_joinerAtmOutboundTransferPostPendingByAid[aidStr];
+    let next = null;
+    for (const k of ATM_FLIGHT_METADATA_KEYS) {
+        if (ATM_TRANSFER_METADATA_KEYS.includes(k) && outboundPending && aircraftTransferInProgress(jp) && !aircraftTransferInProgress(ac)) {
+            continue;
+        }
+        if (Object.prototype.hasOwnProperty.call(ac, k) && jp[k] !== ac[k]) {
+            if (!next) next = { ...jp };
+            next[k] = ac[k];
+        }
+    }
+    if (next) joinerExeAircraftPatches[aidStr] = next;
+}
+
 /** Transfer + flight-status metadata in ATM bucket (GET fans out to every EXE/PLN/INSTR/EVAL/OBS on the session). */
 function applyAtmFlightMetadataFromPatchToAircraft(ac, p) {
     if (!ac || !p || typeof p !== 'object') return;
-    const keys = [
-        'transferFromAtcSectorId', 'transferToSectorNameNorm', 'transferReceiverAssumed',
-        'exeFlightStatus', 'exeFlightStatusAtcSectorId'
-    ];
     /** EXE/PLN/INSTR/EVAL: joinerExeAircraftPatches is applied after merge (applyJoinerExePatchesAfterStateSync) and
      * would otherwise stomp server-derived transfer/ASM metadata (e.g. transferReceiverAssumed stays false → TOU never clears). */
-    const syncJoinerExeFlightMetaFromAc = () => {
-        if (!isJoinerAtmTrajectoryEditor() || !joinerExeAircraftPatches) return;
-        const aidStr = String(ac.id);
-        const jp = joinerExeAircraftPatches[aidStr];
-        if (!jp || typeof jp !== 'object') return;
-        let next = null;
-        for (const k of keys) {
-            if (Object.prototype.hasOwnProperty.call(ac, k) && jp[k] !== ac[k]) {
-                if (!next) next = { ...jp };
-                next[k] = ac[k];
-            }
-        }
-        if (next) joinerExeAircraftPatches[aidStr] = next;
-    };
-    for (const k of keys) {
+    const syncJoinerExeFlightMetaFromAc = () => syncJoinerExeAircraftPatchesFlightMetadataFromAircraft(ac);
+    for (const k of ATM_FLIGHT_METADATA_KEYS) {
         if (Object.prototype.hasOwnProperty.call(p, k)) {
             ac[k] = p[k];
+        }
+    }
+    const aidForRollback = String(ac.id);
+    if (!aircraftTransferInProgress(p)) {
+        delete _joinerAtmTouRollbackPendingByAid[aidForRollback];
+    }
+    if (aircraftTransferInProgress(p)) {
+        delete _joinerAtmOutboundTransferPostPendingByAid[aidForRollback];
+    }
+    /** Server bucket may lag one GET behind a local TOU-rollback POST; next merge would apply stale TOU to ac and sync would copy it into joinerExe. Prefer joinerExe only while _joinerAtmTouRollbackPendingByAid is set (cleared on new transfer). */
+    if (_joinerAtmTouRollbackPendingByAid[aidForRollback] && isJoinerAtmTrajectoryEditor() && joinerExeAircraftPatches) {
+        const jp = joinerExeAircraftPatches[aidForRollback];
+        if (jp && typeof jp === 'object' && aircraftTransferInProgress(p) && !aircraftTransferInProgress(jp)) {
+            for (const k of ATM_FLIGHT_METADATA_KEYS) {
+                if (Object.prototype.hasOwnProperty.call(jp, k)) {
+                    ac[k] = jp[k];
+                    if (ac._atmTrajectoryPatch && typeof ac._atmTrajectoryPatch === 'object') {
+                        ac._atmTrajectoryPatch[k] = jp[k];
+                    }
+                }
+            }
+            try {
+                if (ac._atmTrajectoryPatch && typeof ac._atmTrajectoryPatch === 'object') {
+                    ac._atmTrajectoryPatchSig = atmTrajectoryPatchSignature(ac._atmTrajectoryPatch);
+                }
+            } catch (eSig) {}
         }
     }
     if (Object.prototype.hasOwnProperty.call(p, 'exitLevelFl') && p.exitLevelFl != null) {
@@ -4094,6 +4139,8 @@ function clearJoinerExeAircraftPatches() {
     }
     try {
         _joinerAtmReceiverAssumeStickyByAid = {};
+        _joinerAtmTouRollbackPendingByAid = {};
+        _joinerAtmOutboundTransferPostPendingByAid = {};
         (window.simulationData?.aircraft || []).forEach((ac) => {
             if (ac && '_atmTrajectoryPatch' in ac) delete ac._atmTrajectoryPatch;
             if (ac && '_atmTrajectoryPatchSig' in ac) delete ac._atmTrajectoryPatchSig;
@@ -6381,6 +6428,143 @@ function applySimPreset(preset) {
     } catch (e) {}
 }
 
+function hasAnyLocalSimSettingsStorage() {
+    try {
+        return !!(
+            localStorage.getItem(SIM_SETTINGS_STORAGE_KEY) ||
+            localStorage.getItem(SIM_MAP_STORAGE_KEY) ||
+            localStorage.getItem(SIM_STYLE_STORAGE_KEY)
+        );
+    } catch (e) {
+        return false;
+    }
+}
+
+function tryApplyDefaultSimSettingsPresetFromServer() {
+    return fetch('/api/sim-settings-presets')
+        .then((r) => r.json())
+        .then((data) => {
+            const presets = Array.isArray(data?.presets) ? data.presets : [];
+            const preset = presets.find((p) => p && (String(p.name || '').trim() === 'Default_Settings' || p.id === 'default'));
+            if (preset && preset.settings) {
+                applySimPreset(preset);
+            }
+        })
+        .catch(() => {});
+}
+
+function getFirstFlightStatusActionForAircraftId(aircraftId) {
+    const ac = (window.simulationData?.aircraft || []).find((a) => a && a.id === aircraftId);
+    if (!ac) return null;
+    if (aircraftShowAssumeInFlightStatusMenu(ac) && !aircraftIsAsmActiveForCurrentUserContext(ac)) {
+        return 'assume';
+    }
+    return 'transfer';
+}
+
+function runSimulationFlightStatusAction(aircraftId, action) {
+    if (action === 'assume') {
+        const ac2 = window.simulationData.aircraft.find((a) => a && a.id === aircraftId);
+        if (!ac2) return;
+        const ctx = getSimulationUserAtcSectorContext();
+        if (ctx.mode !== 'single' || !ctx.sectorNameNorm) return;
+        if (!aircraftShowAssumeInFlightStatusMenu(ac2)) return;
+        const tinReceive = aircraftTransferInProgress(ac2) && !ac2.transferReceiverAssumed &&
+            ctx.sectorNameNorm === ac2.transferToSectorNameNorm;
+        const senderTouRollback = aircraftTransferInProgress(ac2) && !ac2.transferReceiverAssumed &&
+            String(ctx.atcSectorId) === String(ac2.transferFromAtcSectorId);
+        // Transferring sector (TOU): ASSUME cancels outbound handoff — clear transfer metadata for all clients; sender stays ASM.
+        // Receiver (TIN) UI reverts to route-based FST (CIN/UIN/UOU) once transfer fields clear. If receiver already assumed
+        // (transferReceiverAssumed), aircraftShowAssumeInFlightStatusMenu does not offer this path — unchanged behavior.
+        // Edge: simultaneous ASSUME on both sides — last ATM patch wins; avoid testing two browsers on same aircraft id without sync.
+        if (senderTouRollback) {
+            if (_joinerAtmReceiverAssumeStickyByAid[String(ac2.id)]) {
+                delete _joinerAtmReceiverAssumeStickyByAid[String(ac2.id)];
+            }
+            if (simulationJoinedSessionId) {
+                _joinerAtmTouRollbackPendingByAid[String(ac2.id)] = true;
+            }
+            delete _joinerAtmOutboundTransferPostPendingByAid[String(ac2.id)];
+            ac2.transferFromAtcSectorId = null;
+            ac2.transferToSectorNameNorm = null;
+            ac2.transferReceiverAssumed = false;
+            ac2.exeFlightStatus = 'ASM';
+            ac2.exeFlightStatusAtcSectorId = ctx.atcSectorId;
+            try { ac2._cinFtCacheKey = null; } catch (e) {}
+            clearAtmSectorSequenceCachesForAircraft(ac2);
+            if (isJoinerAtmDisplayClient() && ac2._atmTrajectoryPatch && typeof ac2._atmTrajectoryPatch === 'object') {
+                ac2._atmTrajectoryPatch.transferFromAtcSectorId = null;
+                ac2._atmTrajectoryPatch.transferToSectorNameNorm = null;
+                ac2._atmTrajectoryPatch.transferReceiverAssumed = false;
+                ac2._atmTrajectoryPatch.exeFlightStatus = 'ASM';
+                ac2._atmTrajectoryPatch.exeFlightStatusAtcSectorId = ctx.atcSectorId;
+                try { ac2._atmTrajectoryPatchSig = atmTrajectoryPatchSignature(ac2._atmTrajectoryPatch); } catch (eP) {}
+            }
+            const rollbackPatch = {
+                exeFlightStatus: 'ASM',
+                exeFlightStatusAtcSectorId: ctx.atcSectorId,
+                transferFromAtcSectorId: null,
+                transferToSectorNameNorm: null,
+                transferReceiverAssumed: false
+            };
+            try { postJoinerAtmTrajectoryVerticalFields(ac2, rollbackPatch); } catch (e2) {}
+            try { syncJoinerExeAircraftPatchesFlightMetadataFromAircraft(ac2); } catch (eSync) {}
+            try {
+                if (simulationSessionId && !simulationJoinedSessionId) {
+                    hostPushAtmTrajectoryPatchFromHostNow(ac2, { skipAtmFlightMetadataKeys: false });
+                }
+            } catch (eH) {}
+            drawSimulationCanvas();
+            return;
+        }
+        ac2.exeFlightStatus = 'ASM';
+        ac2.exeFlightStatusAtcSectorId = ctx.atcSectorId;
+        if (tinReceive) ac2.transferReceiverAssumed = true;
+        if (tinReceive) {
+            _joinerAtmReceiverAssumeStickyByAid[String(ac2.id)] = { exeFlightStatusAtcSectorId: ctx.atcSectorId };
+        }
+        if (isJoinerAtmDisplayClient() && ac2._atmTrajectoryPatch && typeof ac2._atmTrajectoryPatch === 'object') {
+            ac2._atmTrajectoryPatch.exeFlightStatus = 'ASM';
+            ac2._atmTrajectoryPatch.exeFlightStatusAtcSectorId = ctx.atcSectorId;
+            if (tinReceive) ac2._atmTrajectoryPatch.transferReceiverAssumed = true;
+            try { ac2._atmTrajectoryPatchSig = atmTrajectoryPatchSignature(ac2._atmTrajectoryPatch); } catch (eP) {}
+        }
+        try { ac2._cinFtCacheKey = null; } catch (e) {}
+        const asmPatch = {
+            exeFlightStatus: 'ASM',
+            exeFlightStatusAtcSectorId: ctx.atcSectorId
+        };
+        if (tinReceive) asmPatch.transferReceiverAssumed = true;
+        try { postJoinerAtmTrajectoryVerticalFields(ac2, asmPatch); } catch (e2) {}
+        drawSimulationCanvas();
+    } else if (action === 'transfer') {
+        const ac2 = window.simulationData.aircraft.find((a) => a && a.id === aircraftId);
+        if (!ac2) return;
+        const ctx = getSimulationUserAtcSectorContext();
+        if (ctx.mode !== 'single') return;
+        if (aircraftTransferInProgress(ac2) && !ac2.transferReceiverAssumed) return;
+        if (!aircraftIsRawAsmForCurrentUserContext(ac2)) return;
+        const nextNm = getNextSectorNameNormAfterUserInSequence(ac2);
+        if (!nextNm) return;
+        delete _joinerAtmTouRollbackPendingByAid[String(ac2.id)];
+        if (simulationJoinedSessionId) {
+            _joinerAtmOutboundTransferPostPendingByAid[String(ac2.id)] = true;
+        }
+        ac2.transferFromAtcSectorId = ctx.atcSectorId;
+        ac2.transferToSectorNameNorm = nextNm;
+        ac2.transferReceiverAssumed = false;
+        try { ac2._cinFtCacheKey = null; } catch (e3) {}
+        try {
+            postJoinerAtmTrajectoryVerticalFields(ac2, {
+                transferFromAtcSectorId: ctx.atcSectorId,
+                transferToSectorNameNorm: nextNm,
+                transferReceiverAssumed: false
+            });
+        } catch (e4) {}
+        drawSimulationCanvas();
+    }
+}
+
 function fillLoadSimSettingsPresetsList() {
     const listEl = document.getElementById('loadSimSettingsPresetsList');
     const emptyEl = document.getElementById('loadSimSettingsPresetsEmpty');
@@ -7604,8 +7788,11 @@ function aircraftIsInsideAtcSectorBoundaryById(ac, atcSectorId) {
 function aircraftShowAssumeInFlightStatusMenu(ac) {
     const ctx = getSimulationUserAtcSectorContext();
     if (!ctx || ctx.mode !== 'single' || !ctx.sectorNameNorm) return false;
+    // Active transfer, receiver not yet assumed: receiver (TIN) may ASSUME; transferring sector (TOU) may ASSUME to cancel handoff.
     if (aircraftTransferInProgress(ac) && !ac.transferReceiverAssumed && ac.transferToSectorNameNorm) {
-        return ctx.sectorNameNorm === ac.transferToSectorNameNorm;
+        if (ctx.sectorNameNorm === ac.transferToSectorNameNorm) return true;
+        if (String(ctx.atcSectorId) === String(ac.transferFromAtcSectorId)) return true;
+        return false;
     }
     if (!aircraftHasCinFlightStatus(ac)) return false;
     if (ac.transferFromAtcSectorId != null && String(ac.transferFromAtcSectorId) !== '' &&
@@ -8663,7 +8850,7 @@ function hideSimulationFlightStatusPopup() {
     }
     simulationFlightStatusPopupAircraftId = null;
     if (simulationFlightStatusPopupOutsideHandler) {
-        document.removeEventListener('mousedown', simulationFlightStatusPopupOutsideHandler, true);
+        document.removeEventListener('mousedown', simulationFlightStatusPopupOutsideHandler, false);
         simulationFlightStatusPopupOutsideHandler = null;
     }
 }
@@ -8713,56 +8900,7 @@ function openSimulationFlightStatusPopup(aircraftId, clientX, clientY) {
             ev.preventDefault();
             ev.stopPropagation();
             hideSimulationFlightStatusPopup();
-            if (action === 'assume') {
-                const ac2 = window.simulationData.aircraft.find(a => a && a.id === aircraftId);
-                if (!ac2) return;
-                const ctx = getSimulationUserAtcSectorContext();
-                if (ctx.mode !== 'single' || !ctx.sectorNameNorm) return;
-                if (!aircraftShowAssumeInFlightStatusMenu(ac2)) return;
-                const tinReceive = aircraftTransferInProgress(ac2) && !ac2.transferReceiverAssumed &&
-                    ctx.sectorNameNorm === ac2.transferToSectorNameNorm;
-                ac2.exeFlightStatus = 'ASM';
-                ac2.exeFlightStatusAtcSectorId = ctx.atcSectorId;
-                if (tinReceive) ac2.transferReceiverAssumed = true;
-                if (tinReceive) {
-                    _joinerAtmReceiverAssumeStickyByAid[String(ac2.id)] = { exeFlightStatusAtcSectorId: ctx.atcSectorId };
-                }
-                if (isJoinerAtmDisplayClient() && ac2._atmTrajectoryPatch && typeof ac2._atmTrajectoryPatch === 'object') {
-                    ac2._atmTrajectoryPatch.exeFlightStatus = 'ASM';
-                    ac2._atmTrajectoryPatch.exeFlightStatusAtcSectorId = ctx.atcSectorId;
-                    if (tinReceive) ac2._atmTrajectoryPatch.transferReceiverAssumed = true;
-                    try { ac2._atmTrajectoryPatchSig = atmTrajectoryPatchSignature(ac2._atmTrajectoryPatch); } catch (eP) {}
-                }
-                try { ac2._cinFtCacheKey = null; } catch (e) {}
-                const asmPatch = {
-                    exeFlightStatus: 'ASM',
-                    exeFlightStatusAtcSectorId: ctx.atcSectorId
-                };
-                if (tinReceive) asmPatch.transferReceiverAssumed = true;
-                try { postJoinerAtmTrajectoryVerticalFields(ac2, asmPatch); } catch (e2) {}
-                drawSimulationCanvas();
-            } else if (action === 'transfer') {
-                const ac2 = window.simulationData.aircraft.find(a => a && a.id === aircraftId);
-                if (!ac2) return;
-                const ctx = getSimulationUserAtcSectorContext();
-                if (ctx.mode !== 'single') return;
-                if (aircraftTransferInProgress(ac2) && !ac2.transferReceiverAssumed) return;
-                if (!aircraftIsRawAsmForCurrentUserContext(ac2)) return;
-                const nextNm = getNextSectorNameNormAfterUserInSequence(ac2);
-                if (!nextNm) return;
-                ac2.transferFromAtcSectorId = ctx.atcSectorId;
-                ac2.transferToSectorNameNorm = nextNm;
-                ac2.transferReceiverAssumed = false;
-                try { ac2._cinFtCacheKey = null; } catch (e3) {}
-                try {
-                    postJoinerAtmTrajectoryVerticalFields(ac2, {
-                        transferFromAtcSectorId: ctx.atcSectorId,
-                        transferToSectorNameNorm: nextNm,
-                        transferReceiverAssumed: false
-                    });
-                } catch (e4) {}
-                drawSimulationCanvas();
-            }
+            runSimulationFlightStatusAction(aircraftId, action);
         });
         list.appendChild(item);
     });
@@ -8788,13 +8926,15 @@ function openSimulationFlightStatusPopup(aircraftId, clientX, clientY) {
 
     simulationFlightStatusPopupAircraftId = aircraftId;
     if (!simulationFlightStatusPopupOutsideHandler) {
+        // Bubble phase (not capture): canvas mousedown must run first so a second click on the
+        // callsign can run ASSUME/TRANSFER before this handler treats the click as "outside".
         simulationFlightStatusPopupOutsideHandler = (e) => {
             const pEl = document.getElementById('simulationFlightStatusPopup');
             if (!pEl || pEl.style.display === 'none') return;
             if (pEl.contains(e.target)) return;
             hideSimulationFlightStatusPopup();
         };
-        document.addEventListener('mousedown', simulationFlightStatusPopupOutsideHandler, true);
+        document.addEventListener('mousedown', simulationFlightStatusPopupOutsideHandler, false);
     }
 }
 
@@ -11337,6 +11477,16 @@ function setupSimulationCanvasInteractions() {
         if (e.button === 0 && simulationOperationModeId === 'DL' && !simulationIsMonitorOnly) {
             const flightStatusId = resolveCallsignHitAircraftId(clickX, clickY);
             if (flightStatusId != null) {
+                const fsPopup = document.getElementById('simulationFlightStatusPopup');
+                const fsOpen = fsPopup && fsPopup.style.display !== 'none';
+                if (fsOpen && simulationFlightStatusPopupAircraftId === flightStatusId) {
+                    const firstAction = getFirstFlightStatusActionForAircraftId(flightStatusId);
+                    hideSimulationFlightStatusPopup();
+                    if (firstAction) runSimulationFlightStatusAction(flightStatusId, firstAction);
+                    e.preventDefault();
+                    e.stopPropagation();
+                    return;
+                }
                 openSimulationFlightStatusPopup(flightStatusId, e.clientX, e.clientY);
                 e.preventDefault();
                 e.stopPropagation();
@@ -19180,9 +19330,17 @@ document.addEventListener('DOMContentLoaded', async function() {
     syncSimulationStyleControlsFromState();
     loadSimulationMap();
     loadSimulationSettings();
-    syncSimulationSettingsControlsFromState();
-    updateSpvUi();
-    updateSimulationTtsUi();
+    const finishSimUiAfterStorage = () => {
+        syncSimulationSettingsControlsFromState();
+        syncSimulationStyleControlsFromState();
+        updateSpvUi();
+        updateSimulationTtsUi();
+    };
+    if (!hasAnyLocalSimSettingsStorage()) {
+        tryApplyDefaultSimSettingsPresetFromServer().finally(() => finishSimUiAfterStorage());
+    } else {
+        finishSimUiAfterStorage();
+    }
 
     // Free text modal
     document.getElementById('closeSimulationFreeTextBtn')?.addEventListener('click', function() {
