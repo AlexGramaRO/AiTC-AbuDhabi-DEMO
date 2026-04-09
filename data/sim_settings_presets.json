@@ -1,16 +1,17 @@
 [
   {
-    "id": "1773260509382",
+    "id": "default",
     "name": "Default_Settings",
-    "createdAt": "1773260509382",
+    "createdAt": "default",
     "settings": {
       "simulationSettings": {
         "radarUpdateSeconds": 6,
         "historyDots": 7,
         "spvEnabled": true,
         "spvMinutes": 1,
-        "ttsEnabled": true,
+        "ttsEnabled": false,
         "trajectoryDisplayMode": "turn_radius",
+        "trajectoryShowLabels": "estimates_and_fl",
         "zoomSensitivity": 2,
         "labelMoveButton": "middle",
         "headingSelectIncrement": 5,
@@ -18,7 +19,11 @@
         "probingLevelMode": "same_route",
         "probingHighlightColor": "#c7621a",
         "probingDimColor": "#737373",
-        "labelSetupId": "lbl_1771181720174_4e8ddc0db8b47",
+        "stcaGeneralNm": 5,
+        "stcaLookAheadSeconds": 120,
+        "stcaType": "on_track",
+        "stcaShowTrigger": "off",
+        "labelSetupId": "",
         "labelLayout": [
           [
             {
@@ -130,7 +135,39 @@
               "freeText": ""
             }
           ]
-        ]
+        ],
+        "flightStatusColors": {
+          "CIN": {
+            "primary": "#e57d06",
+            "secondary": "#ffb8ff"
+          },
+          "COU": {
+            "primary": "#add8e6",
+            "secondary": "#add8e6"
+          },
+          "TIN": {
+            "primary": "#ff00ff",
+            "secondary": "#ff00ff"
+          },
+          "TOU": {
+            "primary": "#8b008b",
+            "secondary": "#8b008b"
+          },
+          "ASM": {
+            "primary": "#22c55e",
+            "secondary": "#22c55e"
+          },
+          "UOU": {
+            "primary": "#006400",
+            "secondary": "#006400"
+          },
+          "UIN": {
+            "primary": "#ffffff",
+            "secondary": "#ffffff"
+          }
+        },
+        "selectedAircraftRingColor": "#2563eb",
+        "selectedAircraftRingThicknessPx": 3
       },
       "simulationMap": {
         "waypointNames": {
@@ -141,7 +178,7 @@
           "enabled": true,
           "size": 4
         },
-        "labelSize": 19,
+        "labelSize": 13,
         "routes": {
           "enabled": true,
           "selectedKeys": null

@@ -351,6 +351,25 @@ def api_save_sim_settings_preset():
         return jsonify({'ok': False, 'error': str(e)}), 400
 
 
+@app.route('/api/sim-settings-presets/<preset_id>', methods=['DELETE'])
+def api_delete_sim_settings_preset(preset_id):
+    """Remove a saved preset by id."""
+    try:
+        pid = (preset_id or '').strip()
+        if not pid:
+            return jsonify({'ok': False, 'error': 'id required'}), 400
+        presets = _read_json(SIM_SETTINGS_PRESETS_FILE, [])
+        if not isinstance(presets, list):
+            presets = []
+        new_presets = [p for p in presets if not (isinstance(p, dict) and str(p.get('id')) == pid)]
+        if len(new_presets) == len(presets):
+            return jsonify({'ok': False, 'error': 'Preset not found'}), 404
+        _write_json(SIM_SETTINGS_PRESETS_FILE, new_presets)
+        return jsonify({'ok': True})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+
+
 # --- Simulation sessions (Host / Join) ---
 
 @app.route('/api/sessions', methods=['GET'])

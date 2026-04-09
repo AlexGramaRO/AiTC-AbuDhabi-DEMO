@@ -176,6 +176,28 @@ function renderSectorsForSelection() {
     });
 }
 
+function formatSimulationExerciseAirspaceTitle(exerciseName, airspaceName) {
+    const ex = (exerciseName || '').toString().trim() || '—';
+    const ap = (airspaceName || '').toString().trim() || '—';
+    return `Exercise: ${ex} / Airspace: ${ap}`;
+}
+
+function getJoinerSelectedAtcSectorDisplayName() {
+    if (!simulationJoinAtcSectorId || !window.simulationData?.sector) return '—';
+    const list = Array.isArray(window.simulationData.sector.atcSectors) ? window.simulationData.sector.atcSectors : [];
+    const atc = list.find(s => s && String(s.id) === String(simulationJoinAtcSectorId));
+    if (!atc) return '—';
+    const nm = (atc.name || atc.id || '').toString().trim();
+    return nm || '—';
+}
+
+function formatJoinerSimulationTitle(exerciseName, airspaceName, atcSectorDisplayName, role) {
+    const base = formatSimulationExerciseAirspaceTitle(exerciseName, airspaceName);
+    const sec = (atcSectorDisplayName || '').toString().trim() || '—';
+    const r = (role || '').toString().trim().toUpperCase() || '—';
+    return `${base} / Sector: ${sec} Role: ${r}`;
+}
+
 // Start simulation - load the sector's map
 function startSimulation(exercise) {
     try {
@@ -266,8 +288,8 @@ function startSimulation(exercise) {
     try { syncAdvancedLabelPanel(); } catch (e) {}
     try { syncSimulationHostAtcScopeSelect(); } catch (e) {}
 
-    // Update simulation title
-    document.getElementById('simulationTitle').textContent = `Simulation: ${exercise.name} - ${sector.name}`;
+    // Update simulation title (host + single-user)
+    document.getElementById('simulationTitle').textContent = formatSimulationExerciseAirspaceTitle(exercise.name, sector.name);
     
     // Reset simulation zoom and pan
     simulationZoomLevel = 1.0;
@@ -312,7 +334,8 @@ function startSimulation(exercise) {
     
     // Open simulation modal
     openModal('simulationModal');
-    
+    syncSimulationPlaybackButtonsVisibility();
+
     // Initialize simulation canvas after modal opens
     setTimeout(() => {
         initSimulationCanvas();
@@ -4721,13 +4744,19 @@ function applySessionStateAndOpenSimAsJoiner(sessionId, joinOpts = null) {
             ppJoinerLateralCmdSeqById = {};
         }
         applySessionState(state);
-        const roleTag = simulationJoinRole ? ` · ${simulationJoinRole}` : '';
-        document.getElementById('simulationTitle').textContent = `Simulation: ${data.exerciseName || ''} - ${data.sectorName || ''} (monitor${roleTag})`;
+        const atcSectorLabel = getJoinerSelectedAtcSectorDisplayName();
+        document.getElementById('simulationTitle').textContent = formatJoinerSimulationTitle(
+            data.exerciseName,
+            data.sectorName,
+            atcSectorLabel,
+            simulationJoinRole
+        );
         updateSimulationOperationModeUi();
         startSimulationClock(false);
         updateSimulationSpeedStatusUI();
         updateSimulationClockUI();
         openModal('simulationModal');
+        syncSimulationPlaybackButtonsVisibility();
         try { syncSimulationHostAtcScopeSelect(); } catch (e) {}
         setTimeout(() => { initSimulationCanvas(); }, 100);
         startJoinExclusiveSlotHeartbeat();
@@ -5136,6 +5165,16 @@ function updatePauseButtonUI() {
     else btn.textContent = 'Pause';
 }
 
+/** Hosted DL: only the session host may pause / rewind / fast-forward; joiners follow the host clock. */
+function syncSimulationPlaybackButtonsVisibility() {
+    const hide = !!simulationJoinedSessionId;
+    ['pauseSimulationBtn', 'rewindSimulationBtn', 'fastForwardSimulationBtn'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.style.display = hide ? 'none' : '';
+    });
+}
+
 function setSimulationPaused(paused) {
     simulationIsPaused = !!paused;
     const overlay = document.getElementById('simulationPausedOverlay');
@@ -5195,6 +5234,7 @@ function stopSimulation() {
     simulationJoinRole = null;
     simulationJoinBoundaryIdFilter = null;
     simulationJoinPpAwaitingFullState = false;
+    syncSimulationPlaybackButtonsVisibility();
     closeModal('simulationModal');
     closeModal('simulationColorsModal');
     closeModal('simulationMapModal');
@@ -6341,12 +6381,13 @@ function applySimPreset(preset) {
     } catch (e) {}
 }
 
-function openLoadSimSettingsPresetsModal() {
+function fillLoadSimSettingsPresetsList() {
     const listEl = document.getElementById('loadSimSettingsPresetsList');
     const emptyEl = document.getElementById('loadSimSettingsPresetsEmpty');
     if (!listEl || !emptyEl) return;
     listEl.innerHTML = '';
     emptyEl.style.display = 'none';
+    emptyEl.textContent = 'No saved presets yet. Use "Save all settings" to create one.';
     fetch('/api/sim-settings-presets')
         .then(r => r.json())
         .then(data => {
@@ -6355,18 +6396,50 @@ function openLoadSimSettingsPresetsModal() {
                 emptyEl.style.display = 'block';
                 return;
             }
-            presets.forEach(p => {
+            presets.forEach((p) => {
                 const li = document.createElement('li');
-                li.textContent = (p.name || 'Unnamed').trim() || 'Unnamed';
-                li.dataset.presetId = (p.id || '').toString();
-                li.addEventListener('click', () => {
+                li.className = 'sim-preset-row';
+                const name = (p.name || 'Unnamed').trim() || 'Unnamed';
+                const pid = (p.id || '').toString();
+                const nameSpan = document.createElement('span');
+                nameSpan.className = 'sim-preset-name';
+                nameSpan.textContent = name;
+                nameSpan.addEventListener('click', () => {
                     applySimPreset(p);
                     closeModal('loadSimSettingsPresetsModal');
                 });
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'btn btn-danger sim-preset-delete-btn';
+                delBtn.textContent = 'Delete';
+                delBtn.setAttribute('aria-label', `Delete preset ${name}`);
+                delBtn.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    if (!confirm(`Delete saved preset "${name}"?`)) return;
+                    fetch('/api/sim-settings-presets/' + encodeURIComponent(pid), { method: 'DELETE' })
+                        .then((r) => r.json().then((body) => ({ ok: r.ok, status: r.status, body })))
+                        .then(({ ok, body }) => {
+                            if (ok && body && body.ok) {
+                                fillLoadSimSettingsPresetsList();
+                                return;
+                            }
+                            alert((body && body.error) || 'Could not delete preset.');
+                        })
+                        .catch(() => alert('Could not delete preset.'));
+                });
+                li.appendChild(nameSpan);
+                li.appendChild(delBtn);
                 listEl.appendChild(li);
             });
         })
-        .catch(() => { emptyEl.style.display = 'block'; emptyEl.textContent = 'Could not load presets from server.'; });
+        .catch(() => {
+            emptyEl.style.display = 'block';
+            emptyEl.textContent = 'Could not load presets from server.';
+        });
+}
+
+function openLoadSimSettingsPresetsModal() {
+    fillLoadSimSettingsPresetsList();
     openModal('loadSimSettingsPresetsModal');
 }
 

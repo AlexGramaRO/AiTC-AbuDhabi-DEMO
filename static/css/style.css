@@ -583,6 +583,32 @@ footer {
     min-width: 5.5rem;
 }
 
+/* Save all settings preset modal: same compact footer as STCA Parameters */
+#saveSimSettingsPresetModal .save-sim-settings-preset-compact-btn.btn {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    padding: calc(2.5rem / 3) calc(2rem / 3);
+    font-size: 0.88rem;
+    line-height: 1.2;
+    min-height: 0;
+}
+
+#saveSimSettingsPresetModal .modal-footer.save-sim-settings-preset-footer {
+    display: flex;
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: nowrap;
+    padding: 1rem 1.25rem;
+}
+
+#saveSimSettingsPresetModal .save-sim-settings-preset-footer .save-sim-settings-preset-compact-btn {
+    min-width: 5.5rem;
+}
+
 /* Edit Aircraft DB modal footer: compact, centered row */
 #editAircraftDbModal .modal-footer {
     display: flex;
@@ -988,6 +1014,41 @@ footer {
 
 .sim-presets-list li:hover {
     background: rgba(255, 255, 255, 0.12);
+}
+
+.sim-presets-list li.sim-preset-row {
+    cursor: default;
+}
+
+.sim-preset-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: default;
+}
+
+.sim-preset-row .sim-preset-name {
+    flex: 1;
+    min-width: 0;
+    cursor: pointer;
+}
+
+.sim-preset-delete-btn {
+    flex-shrink: 0;
+    padding: 0.25rem 0.5rem !important;
+    font-size: 0.75rem !important;
+    line-height: 1.2 !important;
+    min-height: 0 !important;
+    border-radius: 6px;
+    display: inline-flex !important;
+    flex-direction: row !important;
+    align-items: center;
+    justify-content: center;
+    box-shadow: none !important;
+}
+
+.sim-preset-delete-btn.btn:hover {
+    transform: none;
 }
 
 .form-row-2 {
@@ -1634,6 +1695,8 @@ select optgroup {
     line-height: 1.35;
     min-width: 0;
     flex-shrink: 0;
+    max-width: min(42rem, 100%);
+    word-break: break-word;
 }
 
 .simulation-clock {
@@ -1664,11 +1727,6 @@ select optgroup {
     color: rgba(245, 247, 250, 0.88);
     white-space: nowrap;
     max-width: 15rem;
-}
-
-.sim-host-atc-scope-label {
-    opacity: 0.85;
-    font-weight: 600;
 }
 
 .sim-host-atc-scope-select {
@@ -1789,6 +1847,48 @@ select optgroup {
     align-items: center;
     justify-content: center;
     box-sizing: border-box;
+}
+
+/* Top strip: glass buttons — transparent + white outline; hover = filled (previous solid style), no outline */
+.simulation-control-strip .btn.btn-secondary {
+    background: transparent !important;
+    border: 1px solid rgba(255, 255, 255, 0.92) !important;
+    box-shadow: none !important;
+}
+
+.simulation-control-strip .btn.btn-secondary:hover {
+    background: linear-gradient(135deg, #5ba3f5 0%, #4a90e2 100%) !important;
+    border: none !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+    transform: none;
+}
+
+.simulation-control-strip .sim-tts-toggle.sim-tts-on {
+    background: transparent !important;
+    border: 1px solid rgba(255, 255, 255, 0.92) !important;
+    box-shadow: none !important;
+}
+
+.simulation-control-strip .sim-tts-toggle.sim-tts-on:hover {
+    background: rgba(34, 197, 94, 0.22) !important;
+    border: none !important;
+    border-color: rgba(34, 197, 94, 0.65) !important;
+    box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.16) inset !important;
+}
+
+.simulation-control-strip .simulation-controls .sim-tri-btn {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.92), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+    filter: none;
+}
+
+.simulation-control-strip .simulation-controls .sim-tri-btn:hover {
+    background: linear-gradient(135deg, #5ba3f5 0%, #4a90e2 100%) !important;
+    box-shadow: none !important;
+    filter: none;
+    border: none !important;
 }
 
 /* RR / FF: triangular buttons (left / right), text kept inside */
