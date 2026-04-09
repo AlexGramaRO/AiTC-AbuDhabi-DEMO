@@ -3270,6 +3270,22 @@ function applyAtmFlightMetadataFromPatchToAircraft(ac, p) {
         'transferFromAtcSectorId', 'transferToSectorNameNorm', 'transferReceiverAssumed',
         'exeFlightStatus', 'exeFlightStatusAtcSectorId'
     ];
+    /** EXE/PLN/INSTR/EVAL: joinerExeAircraftPatches is applied after merge (applyJoinerExePatchesAfterStateSync) and
+     * would otherwise stomp server-derived transfer/ASM metadata (e.g. transferReceiverAssumed stays false → TOU never clears). */
+    const syncJoinerExeFlightMetaFromAc = () => {
+        if (!isJoinerAtmTrajectoryEditor() || !joinerExeAircraftPatches) return;
+        const aidStr = String(ac.id);
+        const jp = joinerExeAircraftPatches[aidStr];
+        if (!jp || typeof jp !== 'object') return;
+        let next = null;
+        for (const k of keys) {
+            if (Object.prototype.hasOwnProperty.call(ac, k) && jp[k] !== ac[k]) {
+                if (!next) next = { ...jp };
+                next[k] = ac[k];
+            }
+        }
+        if (next) joinerExeAircraftPatches[aidStr] = next;
+    };
     for (const k of keys) {
         if (Object.prototype.hasOwnProperty.call(p, k)) {
             ac[k] = p[k];
@@ -3281,9 +3297,13 @@ function applyAtmFlightMetadataFromPatchToAircraft(ac, p) {
     }
     const aid = String(ac.id);
     const sticky = _joinerAtmReceiverAssumeStickyByAid[aid];
-    if (!sticky || sticky.exeFlightStatusAtcSectorId == null) return;
+    if (!sticky || sticky.exeFlightStatusAtcSectorId == null) {
+        syncJoinerExeFlightMetaFromAc();
+        return;
+    }
     if (!aircraftTransferInProgress(ac)) {
         delete _joinerAtmReceiverAssumeStickyByAid[aid];
+        syncJoinerExeFlightMetaFromAc();
         return;
     }
     const serverAsmOk = p.exeFlightStatus === 'ASM' &&
@@ -3291,6 +3311,7 @@ function applyAtmFlightMetadataFromPatchToAircraft(ac, p) {
         p.transferReceiverAssumed === true;
     if (serverAsmOk) {
         delete _joinerAtmReceiverAssumeStickyByAid[aid];
+        syncJoinerExeFlightMetaFromAc();
         return;
     }
     ac.transferReceiverAssumed = true;
@@ -3302,6 +3323,7 @@ function applyAtmFlightMetadataFromPatchToAircraft(ac, p) {
         patch.exeFlightStatus = 'ASM';
         patch.exeFlightStatusAtcSectorId = sticky.exeFlightStatusAtcSectorId;
     }
+    syncJoinerExeFlightMetaFromAc();
 }
 
 function mergeAtmTrajectoryFromSessionState(state) {
