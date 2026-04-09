@@ -3732,6 +3732,7 @@ function startJoinPpVerticalPush() {
 }
 
 let simulationHostPpLateralPollIntervalId = null;
+let hostPpLateralPollInFlight = false;
 let hostLastAppliedPpLateralSeqById = {};
 let ppJoinerLateralCmdSeqById = {};
 
@@ -3993,15 +3994,17 @@ function applyHostPpLateralSnapshotToLocalSim(data) {
 }
 
 function hostPollPpLateralOnce() {
-    if (!simulationSessionId) return;
+    if (!simulationSessionId || hostPpLateralPollInFlight) return;
     const sid = simulationSessionId;
+    hostPpLateralPollInFlight = true;
     fetch('/api/sessions/' + encodeURIComponent(sid) + '/pp-lateral')
         .then(r => (r.ok ? r.json() : null))
         .then(data => {
+            hostPpLateralPollInFlight = false;
             if (!data || !data.ok || !data.aircraft) return;
             applyHostPpLateralSnapshotToLocalSim(data);
         })
-        .catch(() => {});
+        .catch(() => { hostPpLateralPollInFlight = false; });
 }
 
 function startHostPpLateralPoll() {
@@ -4023,6 +4026,7 @@ function stopHostPpLateralPoll() {
         clearInterval(simulationHostPpLateralPollIntervalId);
         simulationHostPpLateralPollIntervalId = null;
     }
+    hostPpLateralPollInFlight = false;
     hostLastAppliedPpLateralSeqById = {};
 }
 
@@ -4146,6 +4150,14 @@ let joinAssignSelectedAtcId = null;
 let joinAssignSelectedRole = null;
 let joinAssignTakenSlots = [];
 let simulationHostStateIntervalId = null;
+/** Host PUT /state: one request at a time to avoid piling overlapping fetches when the network is slow (fixes connection exhaustion / Railway overload). */
+let hostStatePutInFlight = false;
+/** After transport failures, retry PUT with backoff before giving up (graceful teardown). */
+let hostReconnectPhase = false;
+let hostReconnectTimeoutId = null;
+let hostReconnectStartedAtMs = 0;
+const HOST_STATE_RECONNECT_INTERVAL_MS = 2500;
+const HOST_STATE_MAX_RECONNECT_MS = 45000;
 let simulationJoinPollIntervalId = null;
 /** First EXE joiner client id for this session (server bucket); ATM GET fans out to all EXE/PLN/INSTR/EVAL/OBS. */
 let simulationSessionAtmMasterClientId = null;
@@ -5126,6 +5138,7 @@ function setSimulationRate(nextRate) {
 
 function stopSimulation() {
     window.removeEventListener('resize', handleSimulationResize);
+    clearHostReconnectTimers();
     if (simulationHostStateIntervalId) {
         clearInterval(simulationHostStateIntervalId);
         simulationHostStateIntervalId = null;
@@ -5192,6 +5205,123 @@ function installHostSessionAbandonHandlers() {
     window.addEventListener('beforeunload', () => {
         sendHostSessionDeleteKeepalive();
     });
+}
+
+function clearHostReconnectTimers() {
+    if (hostReconnectTimeoutId != null) {
+        clearTimeout(hostReconnectTimeoutId);
+        hostReconnectTimeoutId = null;
+    }
+    hostReconnectPhase = false;
+    hostStatePutInFlight = false;
+}
+
+/**
+ * Hosted session: push state to Railway on an interval. One PUT in flight at a time; on failure, retry with
+ * backoff then stop gracefully (avoids tight loops that overload the server and local connection pools).
+ */
+function startHostSessionStatePushInterval() {
+    if (simulationHostStateIntervalId) {
+        clearInterval(simulationHostStateIntervalId);
+        simulationHostStateIntervalId = null;
+    }
+    clearHostReconnectTimers();
+    if (!simulationSessionId) return;
+    simulationHostStateIntervalId = setInterval(() => {
+        if (!simulationSessionId || !window.simulationData || hostReconnectPhase) return;
+        if (hostStatePutInFlight) return;
+        const state = buildSessionState();
+        if (!state) return;
+        const sid = simulationSessionId;
+        hostStatePutInFlight = true;
+        fetch('/api/sessions/' + encodeURIComponent(sid) + '/state', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state) })
+            .then((r) => {
+                hostStatePutInFlight = false;
+                if (!r.ok) {
+                    if (r.status === 404) {
+                        handleHostSessionConnectionLostFinal('Session no longer exists on the server.');
+                        return;
+                    }
+                    beginHostReconnectAfterPutFailure();
+                    return;
+                }
+                if (document.getElementById('simulationModal')?.classList.contains('active')) drawSimulationCanvas();
+            })
+            .catch(() => {
+                hostStatePutInFlight = false;
+                beginHostReconnectAfterPutFailure();
+            });
+    }, MULTIPLAYER_STATE_SYNC_INTERVAL_MS);
+}
+
+function beginHostReconnectAfterPutFailure() {
+    if (!simulationSessionId || simulationJoinedSessionId) return;
+    if (hostReconnectPhase) return;
+    hostReconnectPhase = true;
+    if (simulationHostStateIntervalId) {
+        clearInterval(simulationHostStateIntervalId);
+        simulationHostStateIntervalId = null;
+    }
+    stopHostPpLateralPoll();
+    hostReconnectStartedAtMs = Date.now();
+    try {
+        const t = document.getElementById('simulationTitle');
+        if (t) t.textContent = (t.textContent || '').replace(/\s*\(reconnecting[^)]*\)/i, '') + ' (reconnecting…)';
+    } catch (e) {}
+    hostReconnectTimeoutId = setTimeout(() => hostReconnectTickAttempt(), HOST_STATE_RECONNECT_INTERVAL_MS);
+}
+
+function hostReconnectTickAttempt() {
+    hostReconnectTimeoutId = null;
+    if (!hostReconnectPhase || !simulationSessionId || simulationJoinedSessionId) return;
+    if (Date.now() - hostReconnectStartedAtMs > HOST_STATE_MAX_RECONNECT_MS) {
+        handleHostSessionConnectionLostFinal('Could not reconnect to the server. Hosted session ended.');
+        return;
+    }
+    const state = buildSessionState();
+    if (!state) {
+        hostReconnectTimeoutId = setTimeout(() => hostReconnectTickAttempt(), HOST_STATE_RECONNECT_INTERVAL_MS);
+        return;
+    }
+    const sid = simulationSessionId;
+    fetch('/api/sessions/' + encodeURIComponent(sid) + '/state', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state) })
+        .then((r) => {
+            if (r.ok) {
+                hostReconnectPhase = false;
+                clearHostReconnectTimers();
+                startHostSessionStatePushInterval();
+                startHostPpLateralPoll();
+                try {
+                    const t = document.getElementById('simulationTitle');
+                    if (t) t.textContent = (t.textContent || '').replace(/\s*\(reconnecting[^)]*\)/i, '').trim();
+                } catch (e) {}
+                if (document.getElementById('simulationModal')?.classList.contains('active')) drawSimulationCanvas();
+                return;
+            }
+            if (r.status === 404) {
+                handleHostSessionConnectionLostFinal('Session no longer exists on the server.');
+                return;
+            }
+            hostReconnectTimeoutId = setTimeout(() => hostReconnectTickAttempt(), HOST_STATE_RECONNECT_INTERVAL_MS);
+        })
+        .catch(() => {
+            hostReconnectTimeoutId = setTimeout(() => hostReconnectTickAttempt(), HOST_STATE_RECONNECT_INTERVAL_MS);
+        });
+}
+
+function handleHostSessionConnectionLostFinal(message) {
+    clearHostReconnectTimers();
+    if (simulationHostStateIntervalId) {
+        clearInterval(simulationHostStateIntervalId);
+        simulationHostStateIntervalId = null;
+    }
+    stopHostPpLateralPoll();
+    if (!simulationSessionId || simulationJoinedSessionId) return;
+    const msg = message || 'Connection to the server was lost.';
+    try {
+        alert(msg + ' The simulation will close.');
+    } catch (e) {}
+    stopSimulation();
 }
 
 /** Host only: pause when this tab is hidden (avoids timer throttling while backgrounded; joiners get pause via PUT state). */
@@ -17769,16 +17899,7 @@ document.addEventListener('DOMContentLoaded', async function() {
                 startSimulation(exercise);
                 closeModal('runTypeModal');
                 startHostPpLateralPoll();
-                simulationHostStateIntervalId = setInterval(() => {
-                    if (!simulationSessionId || !window.simulationData) return;
-                    const state = buildSessionState();
-                    if (!state) return;
-                    fetch('/api/sessions/' + encodeURIComponent(simulationSessionId) + '/state', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state) })
-                        .then(() => {
-                            if (document.getElementById('simulationModal')?.classList.contains('active')) drawSimulationCanvas();
-                        })
-                        .catch(() => {});
-                }, MULTIPLAYER_STATE_SYNC_INTERVAL_MS);
+                startHostSessionStatePushInterval();
             })
             .catch(() => { if (errEl) { errEl.textContent = 'Network error.'; errEl.style.display = 'block'; } });
     });
