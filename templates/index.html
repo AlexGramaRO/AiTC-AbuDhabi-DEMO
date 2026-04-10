@@ -1970,9 +1970,28 @@
 
     <!-- Edit Airspace map: custom context menu + placement hint (controlled by main.js) -->
     <div id="sectorMapContextMenu" class="sector-map-context-menu" style="display: none;" role="menu">
-        <button type="button" id="sectorMapContextAddWaypointBtn" class="sector-map-context-menu-item">Add Waypoint</button>
-        <button type="button" id="sectorMapContextDeleteWaypointBtn" class="sector-map-context-menu-item">Delete Waypoint</button>
-        <button type="button" id="sectorMapContextEditWaypointBtn" class="sector-map-context-menu-item">Edit Waypoint</button>
+        <div class="sector-map-context-submenu-wrap">
+            <div class="sector-map-context-menu-item sector-map-context-submenu-parent" role="menuitem" aria-haspopup="true" aria-expanded="false">
+                <span>Waypoints</span>
+                <span class="sector-map-context-submenu-arrow" aria-hidden="true">›</span>
+            </div>
+            <div class="sector-map-context-submenu" role="menu">
+                <button type="button" id="sectorMapContextAddWaypointBtn" class="sector-map-context-menu-item sector-map-context-submenu-item">Add Waypoint</button>
+                <button type="button" id="sectorMapContextDeleteWaypointBtn" class="sector-map-context-menu-item sector-map-context-submenu-item">Delete Waypoint</button>
+                <button type="button" id="sectorMapContextEditWaypointBtn" class="sector-map-context-menu-item sector-map-context-submenu-item">Edit Waypoint</button>
+            </div>
+        </div>
+        <div class="sector-map-context-submenu-wrap">
+            <div class="sector-map-context-menu-item sector-map-context-submenu-parent" role="menuitem" aria-haspopup="true" aria-expanded="false">
+                <span>Routes</span>
+                <span class="sector-map-context-submenu-arrow" aria-hidden="true">›</span>
+            </div>
+            <div class="sector-map-context-submenu" role="menu">
+                <button type="button" id="sectorMapContextAddRouteBtn" class="sector-map-context-menu-item sector-map-context-submenu-item">Add Route</button>
+                <button type="button" id="sectorMapContextDeleteRouteBtn" class="sector-map-context-menu-item sector-map-context-submenu-item">Delete Route</button>
+                <button type="button" id="sectorMapContextEditRouteBtn" class="sector-map-context-menu-item sector-map-context-submenu-item">Edit Route</button>
+            </div>
+        </div>
     </div>
 
     <!-- Edit Airspace: confirm map delete waypoint -->
@@ -1991,9 +2010,43 @@
             </div>
         </div>
     </div>
+
+    <div id="deleteRouteConfirmModal" class="modal">
+        <div class="modal-content modal-small">
+            <div class="modal-header">
+                <h2>Delete route</h2>
+                <button type="button" class="modal-close" id="closeDeleteRouteConfirmBtn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p id="deleteRouteConfirmMessage" style="margin-bottom: 1rem; color: rgba(245, 247, 250, 0.9);"></p>
+                <div class="form-actions" style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
+                    <button type="button" class="btn btn-danger" id="deleteRouteConfirmDeleteBtn">Delete</button>
+                    <button type="button" class="btn btn-success" id="deleteRouteConfirmCancelBtn">Cancel</button>
+                </div>
+            </div>
+        </div>
+    </div>
     <div id="sectorMapPlacementHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
     <div id="sectorMapDeleteModeHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
     <div id="sectorMapEditModeHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
+    <div id="sectorMapAddRouteModeHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
+    <div id="sectorMapDeleteRouteModeHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
+    <div id="sectorMapEditRouteModeHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
+
+    <div id="sectorMapDeleteRouteDisambigPanel" class="sector-map-delete-route-disambig" style="display: none;" role="listbox" aria-label="Select route to delete"></div>
+    <div id="sectorMapEditRouteDisambigPanel" class="sector-map-delete-route-disambig" style="display: none;" role="listbox" aria-label="Select route to edit"></div>
+
+    <!-- Edit Airspace: Save/Cancel while editing route on map -->
+    <div id="sectorMapRouteEditCommitMenu" class="sector-map-context-menu" style="display: none;" role="menu">
+        <button type="button" id="sectorMapRouteEditSaveBtn" class="sector-map-context-menu-item">Save Route Changes</button>
+        <button type="button" id="sectorMapRouteEditCancelPickBtn" class="sector-map-context-menu-item">Cancel</button>
+    </div>
+
+    <!-- Edit Airspace: Save/Cancel while picking route waypoints on map -->
+    <div id="sectorMapAddRouteCommitMenu" class="sector-map-context-menu" style="display: none;" role="menu">
+        <button type="button" id="sectorMapAddRouteSaveBtn" class="sector-map-context-menu-item">Save Route</button>
+        <button type="button" id="sectorMapAddRouteCancelPickBtn" class="sector-map-context-menu-item">Cancel</button>
+    </div>
 
     <script src="{{ url_for('static', filename='js/tts/alphabet.js') }}"></script>
     <script src="{{ url_for('static', filename='js/tts/airlines.js') }}"></script>

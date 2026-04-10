@@ -15430,6 +15430,7 @@
     ]
   },
   {
+    "atcSectors": [],
     "createdAt": "2026-04-10T11:58:00.129Z",
     "description": "",
     "id": "1775822280129",
@@ -15438,11 +15439,18 @@
     "waypoints": [
       {
         "id": "1775823157879",
-        "name": "CENTER",
         "latitude": 12.203333333333333,
-        "longitude": 12.203333333333333
+        "longitude": 12.203333333333333,
+        "name": "CENTER"
       }
-    ],
-    "atcSectors": []
+    ]
+  },
+  {
+    "id": "1775829680779",
+    "name": "tesst3",
+    "description": "",
+    "waypoints": [],
+    "routes": [],
+    "createdAt": "2026-04-10T14:01:20.779Z"
   }
 ]

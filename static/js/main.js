@@ -140,11 +140,19 @@ function closeModal(modalId) {
             try { endSectorMapWaypointPlacement(); } catch (e) {}
             try { endSectorMapWaypointDeleteMode(); } catch (eD) {}
             try { endSectorMapWaypointEditMode(); } catch (eE) {}
+            try { endSectorMapAddRoutePickingMode(); } catch (eR) {}
+            try { endSectorMapRouteDeleteMode(); } catch (eRt) {}
+            try { endSectorMapRouteEditMode(); } catch (eRe) {}
             try { clearSectorMapMeasurements(); } catch (eM) {}
             try { hideSectorMapContextMenu(); } catch (e2) {}
+            try { hideSectorMapAddRouteCommitMenu(); } catch (e3) {}
+            try { hideSectorMapRouteEditCommitMenu(); } catch (e4) {}
         }
         if (modalId === 'deleteWaypointConfirmModal') {
             pendingDeleteWaypointId = null;
+        }
+        if (modalId === 'deleteRouteConfirmModal') {
+            pendingDeleteRouteId = null;
         }
         modal.classList.remove('active');
         refreshBodyOverflowForModals();
@@ -2968,6 +2976,45 @@ let pendingDeleteWaypointId = null;
 let sectorMapWaypointEditActive = false;
 let sectorMapEditHoverWaypointId = null;
 let sectorMapEditHoverRaf = null;
+/** Map: context Add Route → click waypoints in order → right-click Save/Cancel. */
+let sectorMapAddRoutePickingActive = false;
+let sectorMapAddRouteHoverWaypointId = null;
+let sectorMapAddRouteHoverRaf = null;
+/** @type {string[]} ordered waypoint ids for draft route */
+let sectorMapAddRoutePickedIds = [];
+/** Map: context Delete Route → hover highlights route polylines red → click to delete. */
+let sectorMapRouteDeleteActive = false;
+let sectorMapRouteDeleteHoverSegmentRouteIds = [];
+let sectorMapRouteDeleteHoverRaf = null;
+let sectorMapRouteDeleteDisambigVisible = false;
+/** @type {string[]} */
+let sectorMapRouteDeleteDisambigRouteIds = [];
+let sectorMapRouteDeleteBoxHoverRouteId = null;
+let pendingDeleteRouteId = null;
+/** Map: context Edit Route → pick route like Delete, then edit draft on canvas (green dashed). */
+let sectorMapRouteEditActive = false;
+let sectorMapRouteEditTargetRouteId = null;
+/** @type {string[]} */
+let sectorMapRouteEditDraftIds = [];
+let sectorMapRouteEditPickHoverSegmentRouteIds = [];
+let sectorMapRouteEditPickHoverRaf = null;
+let sectorMapRouteEditPickDisambigVisible = false;
+/** @type {string[]} */
+let sectorMapRouteEditPickDisambigRouteIds = [];
+let sectorMapRouteEditPickBoxHoverRouteId = null;
+let sectorMapRouteEditHoverWaypointId = null;
+let sectorMapRouteEditDraftHoverRaf = null;
+let sectorMapRouteEditDragType = null;
+let sectorMapRouteEditInsertSegIndex = null;
+let sectorMapRouteEditDragAcquireWaypointId = null;
+let sectorMapRouteEditPendingAddEndWaypointId = null;
+let sectorMapRouteEditAddEndStartClientX = 0;
+let sectorMapRouteEditAddEndStartClientY = 0;
+/** Rubber-band line from segment / first waypoint to cursor during insert|prepend drag (canvas px). */
+let sectorMapRouteEditDragAnchorX = null;
+let sectorMapRouteEditDragAnchorY = null;
+let sectorMapRouteEditDragCursorX = null;
+let sectorMapRouteEditDragCursorY = null;
 /** Edit Airspace: middle-click drag distance tool (isolated from simulation `measurements`). */
 let sectorMapIsMeasuring = false;
 let sectorMapMeasureMiddleDown = false;
@@ -15961,7 +16008,7 @@ function setupCanvasInteractions() {
     canvas.addEventListener('mousedown', function(e) {
         if (e.button === 1) {
             if (!document.getElementById('editSectorModal')?.classList.contains('active')) return;
-            if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive) return;
+            if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive || sectorMapAddRoutePickingActive || sectorMapRouteDeleteActive || sectorMapRouteEditActive) return;
             if (e.target !== canvas) return;
             const px = eventToSectorCanvasPixel(e);
             if (!px) return;
@@ -15998,20 +16045,23 @@ function setupCanvasInteractions() {
         if (isDragging) {
             const deltaX = e.clientX - dragStartX;
             const deltaY = e.clientY - dragStartY;
-            
             panX = dragStartPanX + deltaX;
             panY = dragStartPanY + deltaY;
-            
             drawCanvas();
-        } else {
-            canvas.style.cursor = 'grab';
+            canvas.style.cursor = 'grabbing';
+            return;
         }
+        if (sectorMapAddRoutePickingActive || sectorMapRouteDeleteActive || sectorMapRouteEditActive) {
+            canvas.style.cursor = 'crosshair';
+            return;
+        }
+        canvas.style.cursor = 'grab';
     });
     
     canvas.addEventListener('mouseup', function(e) {
         if (e.button === 0) {
             isDragging = false;
-            if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive) {
+            if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive || sectorMapAddRoutePickingActive || sectorMapRouteDeleteActive || sectorMapRouteEditActive) {
                 canvas.style.cursor = 'crosshair';
             } else {
                 canvas.style.cursor = 'default';
@@ -16021,7 +16071,7 @@ function setupCanvasInteractions() {
     
     canvas.addEventListener('mouseleave', function() {
         isDragging = false;
-        if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive) {
+        if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive || sectorMapAddRoutePickingActive || sectorMapRouteDeleteActive || sectorMapRouteEditActive) {
             canvas.style.cursor = 'crosshair';
         } else {
             canvas.style.cursor = 'default';
@@ -16177,16 +16227,16 @@ function drawCanvas() {
         ctx.restore();
     }
     
-    // Draw routes (lines connecting waypoints) in black
-    ctx.strokeStyle = '#000000';
+    // Draw routes (lines connecting waypoints); Delete / Edit pick: black first, red highlights on top
+    const routeDeleteHighlight = getSectorMapRouteDeleteHighlightIdSet();
+    const routeEditPickHighlight = getSectorMapRouteEditSelectHighlightIdSet();
     ctx.lineWidth = 2;
-    
-    routes.forEach(route => {
+
+    const strokeSectorRoutePolyline = (route, strokeStyle) => {
         if (!route || !route.waypointIds || route.waypointIds.length < 2) {
-            return; // Skip invalid routes
+            return;
         }
-        
-        // Validate all waypoints exist before drawing
+        ctx.strokeStyle = strokeStyle;
         const validWaypoints = [];
         for (const waypointId of route.waypointIds) {
             const waypoint = waypoints.find(w => w && w.id === waypointId);
@@ -16194,33 +16244,23 @@ function drawCanvas() {
                 validWaypoints.push(waypoint);
             }
         }
-        
-        // Only draw if we have at least 2 valid waypoints
         if (validWaypoints.length < 2) {
-            return; // Skip routes with invalid waypoints
+            return;
         }
-        
         ctx.beginPath();
         let firstPoint = true;
-        
         validWaypoints.forEach(waypoint => {
-            // Calculate relative to CENTRE waypoint
             let relLon = waypoint.longitude;
             let relLat = waypoint.latitude;
-            
             if (centreWaypoint) {
                 relLon = waypoint.longitude - centreWaypoint.longitude;
                 relLat = waypoint.latitude - centreWaypoint.latitude;
             }
-            
             const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
-            const y = effectiveOriginY - relLat * zoomLevel; // Flip Y axis
-            
-            // Validate coordinates are numbers
+            const y = effectiveOriginY - relLat * zoomLevel;
             if (isNaN(x) || isNaN(y) || !isFinite(x) || !isFinite(y)) {
-                return; // Skip invalid coordinates
+                return;
             }
-            
             if (firstPoint) {
                 ctx.moveTo(x, y);
                 firstPoint = false;
@@ -16228,12 +16268,97 @@ function drawCanvas() {
                 ctx.lineTo(x, y);
             }
         });
-        
-        // Only stroke if we have valid points
         if (!firstPoint) {
             ctx.stroke();
         }
+    };
+
+    routes.forEach(route => {
+        if (sectorMapRouteEditActive && sectorMapRouteEditTargetRouteId && route.id === sectorMapRouteEditTargetRouteId) {
+            return;
+        }
+        if (routeDeleteHighlight && routeDeleteHighlight.has(route.id)) {
+            return;
+        }
+        if (routeEditPickHighlight && routeEditPickHighlight.has(route.id)) {
+            return;
+        }
+        strokeSectorRoutePolyline(route, '#000000');
     });
+    routes.forEach(route => {
+        if (sectorMapRouteEditActive && sectorMapRouteEditTargetRouteId && route.id === sectorMapRouteEditTargetRouteId) {
+            return;
+        }
+        const delRed = routeDeleteHighlight && routeDeleteHighlight.has(route.id);
+        const pickRed = routeEditPickHighlight && routeEditPickHighlight.has(route.id);
+        if (!delRed && !pickRed) {
+            return;
+        }
+        strokeSectorRoutePolyline(route, '#c62828');
+    });
+
+    // Draft route polyline while picking waypoints from context menu (Add Route)
+    if (sectorMapAddRoutePickingActive && sectorMapAddRoutePickedIds.length >= 2) {
+        ctx.save();
+        ctx.strokeStyle = '#2e7d32';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        let firstPt = true;
+        sectorMapAddRoutePickedIds.forEach(wid => {
+            const waypoint = waypoints.find(w => w && w.id === wid);
+            if (!waypoint || typeof waypoint.latitude !== 'number' || typeof waypoint.longitude !== 'number') return;
+            let relLon = waypoint.longitude;
+            let relLat = waypoint.latitude;
+            if (centreWaypoint && typeof centreWaypoint.latitude === 'number' && typeof centreWaypoint.longitude === 'number') {
+                relLon = waypoint.longitude - centreWaypoint.longitude;
+                relLat = waypoint.latitude - centreWaypoint.latitude;
+            }
+            const px = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
+            const py = effectiveOriginY - relLat * zoomLevel;
+            if (!isFinite(px) || !isFinite(py)) return;
+            if (firstPt) {
+                ctx.moveTo(px, py);
+                firstPt = false;
+            } else {
+                ctx.lineTo(px, py);
+            }
+        });
+        if (!firstPt) ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+    }
+
+    if (sectorMapRouteEditActive && sectorMapRouteEditTargetRouteId && sectorMapRouteEditDraftIds.length >= 2) {
+        ctx.save();
+        ctx.strokeStyle = '#2e7d32';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        let firstPt = true;
+        sectorMapRouteEditDraftIds.forEach(wid => {
+            const waypoint = waypoints.find(w => w && w.id === wid);
+            if (!waypoint || typeof waypoint.latitude !== 'number' || typeof waypoint.longitude !== 'number') return;
+            let relLon = waypoint.longitude;
+            let relLat = waypoint.latitude;
+            if (centreWaypoint && typeof centreWaypoint.latitude === 'number' && typeof centreWaypoint.longitude === 'number') {
+                relLon = waypoint.longitude - centreWaypoint.longitude;
+                relLat = waypoint.latitude - centreWaypoint.latitude;
+            }
+            const px = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
+            const py = effectiveOriginY - relLat * zoomLevel;
+            if (!isFinite(px) || !isFinite(py)) return;
+            if (firstPt) {
+                ctx.moveTo(px, py);
+                firstPt = false;
+            } else {
+                ctx.lineTo(px, py);
+            }
+        });
+        if (!firstPt) ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+    }
     
     // Draw boundaries (closed polygons) in blue
     ctx.strokeStyle = '#0000ff'; // Blue color
@@ -16399,6 +16524,12 @@ function drawCanvas() {
 
         const deleteHover = sectorMapWaypointDeleteActive && sectorMapDeleteHoverWaypointId && waypoint.id === sectorMapDeleteHoverWaypointId;
         const editHover = sectorMapWaypointEditActive && sectorMapEditHoverWaypointId && waypoint.id === sectorMapEditHoverWaypointId;
+        const routeEditMap = sectorMapRouteEditActive && sectorMapRouteEditTargetRouteId;
+        const routeEditAcquire = routeEditMap && sectorMapRouteEditDragAcquireWaypointId && waypoint.id === sectorMapRouteEditDragAcquireWaypointId;
+        const routeEditDraftHover = routeEditMap && sectorMapRouteEditHoverWaypointId && waypoint.id === sectorMapRouteEditHoverWaypointId;
+        const routeEditDraftPicked = routeEditMap && sectorMapRouteEditDraftIds.includes(waypoint.id);
+        const addRouteHover = sectorMapAddRoutePickingActive && sectorMapAddRouteHoverWaypointId && waypoint.id === sectorMapAddRouteHoverWaypointId;
+        const addRoutePicked = sectorMapAddRoutePickingActive && sectorMapAddRoutePickedIds.includes(waypoint.id);
         
         // Draw triangle in black (highlight CENTER/CENTRE waypoint with thicker border)
         if (deleteHover) {
@@ -16408,6 +16539,22 @@ function drawCanvas() {
         } else if (editHover) {
             ctx.fillStyle = '#ffe0b2';
             ctx.strokeStyle = '#e65100';
+            ctx.lineWidth = isCenterWaypointName(waypoint.name) ? 3 : 2;
+        } else if (routeEditAcquire) {
+            ctx.fillStyle = '#a5d6a7';
+            ctx.strokeStyle = '#004d40';
+            ctx.lineWidth = isCenterWaypointName(waypoint.name) ? 3 : 2;
+        } else if (routeEditDraftHover || routeEditDraftPicked) {
+            ctx.fillStyle = routeEditDraftHover ? '#c8e6c9' : '#a5d6a7';
+            ctx.strokeStyle = '#1b5e20';
+            ctx.lineWidth = isCenterWaypointName(waypoint.name) ? 3 : 2;
+        } else if (addRouteHover) {
+            ctx.fillStyle = '#c8e6c9';
+            ctx.strokeStyle = '#1b5e20';
+            ctx.lineWidth = isCenterWaypointName(waypoint.name) ? 3 : 2;
+        } else if (addRoutePicked) {
+            ctx.fillStyle = '#a5d6a7';
+            ctx.strokeStyle = '#2e7d32';
             ctx.lineWidth = isCenterWaypointName(waypoint.name) ? 3 : 2;
         } else if (isCenterWaypointName(waypoint.name)) {
             ctx.fillStyle = '#000000'; // Black for CENTER/CENTRE
@@ -16429,13 +16576,30 @@ function drawCanvas() {
         
         // Draw waypoint name in black
         if (waypoint.name) {
-            ctx.fillStyle = deleteHover ? '#b71c1c' : (editHover ? '#e65100' : '#000000');
-            ctx.font = (deleteHover || editHover) ? 'bold 12px Arial' : '12px Arial';
+            ctx.fillStyle = deleteHover ? '#b71c1c' : (editHover ? '#e65100' : (routeEditAcquire || routeEditDraftHover || routeEditDraftPicked ? '#1b5e20' : (addRouteHover ? '#1b5e20' : (addRoutePicked ? '#1b5e20' : '#000000'))));
+            ctx.font = (deleteHover || editHover || routeEditAcquire || routeEditDraftHover || routeEditDraftPicked || addRouteHover || addRoutePicked) ? 'bold 12px Arial' : '12px Arial';
             ctx.textAlign = 'left';
             ctx.textBaseline = 'top';
             ctx.fillText(waypoint.name, x + 10, y - 10);
         }
     });
+
+    if (sectorMapRouteEditDragType && sectorMapRouteEditDragAnchorX != null && sectorMapRouteEditDragAnchorY != null &&
+        sectorMapRouteEditDragCursorX != null && sectorMapRouteEditDragCursorY != null &&
+        isFinite(sectorMapRouteEditDragAnchorX) && isFinite(sectorMapRouteEditDragAnchorY) &&
+        isFinite(sectorMapRouteEditDragCursorX) && isFinite(sectorMapRouteEditDragCursorY)) {
+        ctx.save();
+        ctx.strokeStyle = '#2e7d32';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.globalAlpha = 0.92;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(sectorMapRouteEditDragAnchorX, sectorMapRouteEditDragAnchorY);
+        ctx.lineTo(sectorMapRouteEditDragCursorX, sectorMapRouteEditDragCursorY);
+        ctx.stroke();
+        ctx.restore();
+    }
 
     // Distance measurements (middle-click drag; left-click label to remove)
     sectorMapMeasurementTextBounds = [];
@@ -16627,6 +16791,150 @@ function findSectorWaypointAtCanvasPixel(canvasX, canvasY) {
     return null;
 }
 
+function distanceSquaredPointToSegment(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq < 1e-6) {
+        const ux = px - x1;
+        const uy = py - y1;
+        return ux * ux + uy * uy;
+    }
+    let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+    t = Math.max(0, Math.min(1, t));
+    const nx = x1 + t * dx;
+    const ny = y1 + t * dy;
+    const ux = px - nx;
+    const uy = py - ny;
+    return ux * ux + uy * uy;
+}
+
+function sectorMapRouteDeleteHoverSegmentIdsEqual(nextIds) {
+    const a = sectorMapRouteDeleteHoverSegmentRouteIds;
+    if (a.length !== nextIds.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== nextIds[i]) return false;
+    }
+    return true;
+}
+
+/** Routes whose polyline passes within thresholdPx of (canvasX, canvasY), in list order. */
+function findSectorMapRouteIdsNearCanvasSegment(canvasX, canvasY, thresholdPx) {
+    const out = [];
+    const thrSq = thresholdPx * thresholdPx;
+    if (!canvas || !isFinite(canvasX) || !isFinite(canvasY)) return out;
+    updateCentreWaypoint();
+    const { ox: effectiveOriginX, oy: effectiveOriginY } = getSectorCanvasEffectiveOriginPx();
+    if (!isFinite(zoomLevel) || zoomLevel <= 0) return out;
+    const sectorLonScale = getSectorMapLonCosScale();
+
+    routes.forEach(route => {
+        if (!route || !route.id || !route.waypointIds || route.waypointIds.length < 2) return;
+        const pts = [];
+        for (const waypointId of route.waypointIds) {
+            const waypoint = waypoints.find(w => w && w.id === waypointId);
+            if (waypoint && typeof waypoint.latitude === 'number' && typeof waypoint.longitude === 'number' &&
+                isFinite(waypoint.latitude) && isFinite(waypoint.longitude)) {
+                let relLon = waypoint.longitude;
+                let relLat = waypoint.latitude;
+                if (centreWaypoint && isFinite(centreWaypoint.latitude) && isFinite(centreWaypoint.longitude)) {
+                    relLon = waypoint.longitude - centreWaypoint.longitude;
+                    relLat = waypoint.latitude - centreWaypoint.latitude;
+                }
+                const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
+                const y = effectiveOriginY - relLat * zoomLevel;
+                if (isFinite(x) && isFinite(y)) pts.push({ x, y });
+            }
+        }
+        if (pts.length < 2) return;
+        for (let i = 0; i < pts.length - 1; i++) {
+            if (distanceSquaredPointToSegment(canvasX, canvasY, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y) <= thrSq) {
+                out.push(route.id);
+                return;
+            }
+        }
+    });
+    return out;
+}
+
+function getSectorMapRouteDeleteHighlightIdSet() {
+    if (!sectorMapRouteDeleteActive) return null;
+    const set = new Set();
+    if (sectorMapRouteDeleteBoxHoverRouteId) {
+        set.add(sectorMapRouteDeleteBoxHoverRouteId);
+        return set;
+    }
+    if (sectorMapRouteDeleteDisambigVisible && sectorMapRouteDeleteDisambigRouteIds.length) {
+        sectorMapRouteDeleteDisambigRouteIds.forEach(id => set.add(id));
+        return set;
+    }
+    sectorMapRouteDeleteHoverSegmentRouteIds.forEach(id => set.add(id));
+    return set;
+}
+
+function sectorMapRouteEditPickHoverSegmentIdsEqual(nextIds) {
+    const a = sectorMapRouteEditPickHoverSegmentRouteIds;
+    if (a.length !== nextIds.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== nextIds[i]) return false;
+    }
+    return true;
+}
+
+function getSectorMapRouteEditSelectHighlightIdSet() {
+    if (!sectorMapRouteEditActive || sectorMapRouteEditTargetRouteId) return null;
+    const set = new Set();
+    if (sectorMapRouteEditPickBoxHoverRouteId) {
+        set.add(sectorMapRouteEditPickBoxHoverRouteId);
+        return set;
+    }
+    if (sectorMapRouteEditPickDisambigVisible && sectorMapRouteEditPickDisambigRouteIds.length) {
+        sectorMapRouteEditPickDisambigRouteIds.forEach(id => set.add(id));
+        return set;
+    }
+    sectorMapRouteEditPickHoverSegmentRouteIds.forEach(id => set.add(id));
+    return set;
+}
+
+/** Segment index i for draftIds[i]–draftIds[i+1] nearest to canvas pixel, or -1. */
+function findDraftSegmentIndexNearCanvasPixel(canvasX, canvasY, draftIds, thresholdPx) {
+    if (!canvas || !draftIds || draftIds.length < 2 || !isFinite(canvasX) || !isFinite(canvasY)) return -1;
+    updateCentreWaypoint();
+    const { ox: effectiveOriginX, oy: effectiveOriginY } = getSectorCanvasEffectiveOriginPx();
+    if (!isFinite(zoomLevel) || zoomLevel <= 0) return -1;
+    const sectorLonScale = getSectorMapLonCosScale();
+    const thrSq = thresholdPx * thresholdPx;
+    let bestI = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < draftIds.length - 1; i++) {
+        const wa = waypoints.find(w => w && w.id === draftIds[i]);
+        const wb = waypoints.find(w => w && w.id === draftIds[i + 1]);
+        if (!wa || !wb || typeof wa.latitude !== 'number' || typeof wb.latitude !== 'number') continue;
+        let relA = wa.longitude;
+        let latA = wa.latitude;
+        let relB = wb.longitude;
+        let latB = wb.latitude;
+        if (centreWaypoint && isFinite(centreWaypoint.latitude) && isFinite(centreWaypoint.longitude)) {
+            relA = wa.longitude - centreWaypoint.longitude;
+            latA = wa.latitude - centreWaypoint.latitude;
+            relB = wb.longitude - centreWaypoint.longitude;
+            latB = wb.latitude - centreWaypoint.latitude;
+        }
+        const x1 = effectiveOriginX + relA * zoomLevel * sectorLonScale;
+        const y1 = effectiveOriginY - latA * zoomLevel;
+        const x2 = effectiveOriginX + relB * zoomLevel * sectorLonScale;
+        const y2 = effectiveOriginY - latB * zoomLevel;
+        if (![x1, y1, x2, y2].every(isFinite)) continue;
+        const d = distanceSquaredPointToSegment(canvasX, canvasY, x1, y1, x2, y2);
+        if (d < bestD) {
+            bestD = d;
+            bestI = i;
+        }
+    }
+    if (bestI < 0 || bestD > thrSq) return -1;
+    return bestI;
+}
+
 function eventToSectorCanvasPixel(e) {
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
@@ -16681,15 +16989,65 @@ function hideSectorMapContextMenu() {
     if (menu) menu.style.display = 'none';
 }
 
-function showSectorMapContextMenu(clientX, clientY) {
-    const menu = document.getElementById('sectorMapContextMenu');
+function hideSectorMapAddRouteCommitMenu() {
+    const menu = document.getElementById('sectorMapAddRouteCommitMenu');
+    if (menu) menu.style.display = 'none';
+}
+
+function showSectorMapAddRouteCommitMenu(clientX, clientY) {
+    const menu = document.getElementById('sectorMapAddRouteCommitMenu');
     if (!menu) return;
     menu.style.display = 'block';
     const place = () => {
-        const w = menu.offsetWidth || 160;
-        const h = menu.offsetHeight || 48;
+        const w = menu.offsetWidth || 140;
+        const h = menu.offsetHeight || 72;
         menu.style.left = `${Math.max(8, Math.min(clientX, window.innerWidth - w - 8))}px`;
         menu.style.top = `${Math.max(8, Math.min(clientY, window.innerHeight - h - 8))}px`;
+    };
+    place();
+    requestAnimationFrame(place);
+}
+
+function hideSectorMapRouteEditCommitMenu() {
+    const menu = document.getElementById('sectorMapRouteEditCommitMenu');
+    if (menu) menu.style.display = 'none';
+}
+
+function showSectorMapRouteEditCommitMenu(clientX, clientY) {
+    const menu = document.getElementById('sectorMapRouteEditCommitMenu');
+    if (!menu) return;
+    menu.style.display = 'block';
+    const place = () => {
+        const w = menu.offsetWidth || 200;
+        const h = menu.offsetHeight || 80;
+        menu.style.left = `${Math.max(8, Math.min(clientX, window.innerWidth - w - 8))}px`;
+        menu.style.top = `${Math.max(8, Math.min(clientY, window.innerHeight - h - 8))}px`;
+    };
+    place();
+    requestAnimationFrame(place);
+}
+
+function showSectorMapContextMenu(clientX, clientY) {
+    const menu = document.getElementById('sectorMapContextMenu');
+    if (!menu) return;
+    menu.classList.remove('sector-map-context-submenu-flip');
+    menu.style.display = 'block';
+    const subWEstimate = 190;
+    const place = () => {
+        const w = menu.offsetWidth || 160;
+        const h = menu.offsetHeight || 48;
+        let left = Math.max(8, Math.min(clientX, window.innerWidth - w - 8));
+        if (left + w + subWEstimate > window.innerWidth - 8) {
+            left = Math.max(8, window.innerWidth - w - subWEstimate - 8);
+        }
+        menu.style.left = `${left}px`;
+        menu.style.top = `${Math.max(8, Math.min(clientY, window.innerHeight - h - 8))}px`;
+        const leftNum = parseFloat(menu.style.left) || 0;
+        if (leftNum + w + subWEstimate > window.innerWidth - 8) {
+            menu.classList.add('sector-map-context-submenu-flip');
+        } else {
+            menu.classList.remove('sector-map-context-submenu-flip');
+        }
     };
     place();
     requestAnimationFrame(place);
@@ -16705,7 +17063,7 @@ function endSectorMapWaypointPlacement() {
         hint.style.display = 'none';
         hint.textContent = '';
     }
-    if (canvas && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive) canvas.style.cursor = '';
+    if (canvas && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive && !sectorMapAddRoutePickingActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive) canvas.style.cursor = '';
 }
 
 function endSectorMapWaypointDeleteMode() {
@@ -16723,7 +17081,7 @@ function endSectorMapWaypointDeleteMode() {
         delHint.style.display = 'none';
         delHint.textContent = '';
     }
-    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointEditActive) canvas.style.cursor = '';
+    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointEditActive && !sectorMapAddRoutePickingActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive) canvas.style.cursor = '';
     try { drawCanvas(); } catch (e) {}
 }
 
@@ -16742,8 +17100,765 @@ function endSectorMapWaypointEditMode() {
         editHint.style.display = 'none';
         editHint.textContent = '';
     }
-    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive) canvas.style.cursor = '';
+    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive && !sectorMapAddRoutePickingActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive) canvas.style.cursor = '';
     try { drawCanvas(); } catch (e) {}
+}
+
+function endSectorMapAddRoutePickingMode() {
+    sectorMapAddRoutePickingActive = false;
+    sectorMapAddRoutePickedIds = [];
+    sectorMapAddRouteHoverWaypointId = null;
+    if (sectorMapAddRouteHoverRaf != null) {
+        cancelAnimationFrame(sectorMapAddRouteHoverRaf);
+        sectorMapAddRouteHoverRaf = null;
+    }
+    document.removeEventListener('mousemove', onSectorMapAddRoutePickingDocMouseMove, true);
+    document.removeEventListener('keydown', onSectorMapAddRoutePickingKeydown, true);
+    document.getElementById('editSectorModal')?.removeEventListener('contextmenu', onEditSectorContextMenuWhileAddRoutePickingMode, true);
+    const hint = document.getElementById('sectorMapAddRouteModeHint');
+    if (hint) {
+        hint.style.display = 'none';
+        hint.textContent = '';
+    }
+    hideSectorMapAddRouteCommitMenu();
+    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive) {
+        canvas.style.cursor = '';
+    }
+    try { drawCanvas(); } catch (e) {}
+}
+
+function hideSectorMapRouteDeleteDisambigPanel() {
+    sectorMapRouteDeleteDisambigVisible = false;
+    sectorMapRouteDeleteDisambigRouteIds = [];
+    sectorMapRouteDeleteBoxHoverRouteId = null;
+    const panel = document.getElementById('sectorMapDeleteRouteDisambigPanel');
+    if (panel) {
+        panel.style.display = 'none';
+        panel.innerHTML = '';
+    }
+}
+
+function showSectorMapRouteDeleteDisambigPanel(routeIds, clientX, clientY) {
+    sectorMapRouteDeleteDisambigVisible = true;
+    sectorMapRouteDeleteDisambigRouteIds = routeIds.slice();
+    sectorMapRouteDeleteBoxHoverRouteId = null;
+    const panel = document.getElementById('sectorMapDeleteRouteDisambigPanel');
+    if (!panel) return;
+    panel.innerHTML = '';
+    routeIds.forEach(rid => {
+        const route = routes.find(r => r && r.id === rid);
+        const name = route && route.name ? String(route.name) : String(rid);
+        const box = document.createElement('button');
+        box.type = 'button';
+        box.className = 'sector-map-delete-route-disambig-item';
+        box.dataset.routeId = rid;
+        box.textContent = name;
+        box.addEventListener('mouseenter', () => {
+            if (!sectorMapRouteDeleteActive) return;
+            sectorMapRouteDeleteBoxHoverRouteId = rid;
+            try { drawCanvas(); } catch (e) {}
+        });
+        const commitDisambigChoice = (ev, routeId) => {
+            if (ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
+            }
+            hideSectorMapRouteDeleteDisambigPanel();
+            openSectorMapDeleteRouteConfirmModal(routeId);
+            try { drawCanvas(); } catch (e) {}
+        };
+        box.addEventListener('mouseup', ev => {
+            if (ev.button !== 0) return;
+            commitDisambigChoice(ev, rid);
+        });
+        box.addEventListener('keydown', ev => {
+            if (ev.key !== 'Enter' && ev.key !== ' ') return;
+            commitDisambigChoice(ev, rid);
+        });
+        panel.appendChild(box);
+    });
+    panel.onmouseleave = function () {
+        if (!sectorMapRouteDeleteActive) return;
+        sectorMapRouteDeleteBoxHoverRouteId = null;
+        try { drawCanvas(); } catch (e) {}
+    };
+    panel.style.display = 'flex';
+    panel.style.flexDirection = 'column';
+    const place = () => {
+        const w = panel.offsetWidth || 200;
+        const h = panel.offsetHeight || 120;
+        const left = Math.max(8, Math.min(clientX + 8, window.innerWidth - w - 8));
+        const top = Math.max(8, Math.min(clientY + 8, window.innerHeight - h - 8));
+        panel.style.left = `${left}px`;
+        panel.style.top = `${top}px`;
+    };
+    place();
+    requestAnimationFrame(place);
+}
+
+function openSectorMapDeleteRouteConfirmModal(routeId) {
+    const route = routes.find(r => r && r.id === routeId);
+    if (!route) return;
+    pendingDeleteRouteId = routeId;
+    sectorMapRouteDeleteHoverSegmentRouteIds = [];
+    sectorMapRouteDeleteBoxHoverRouteId = null;
+    const name = route.name ? String(route.name) : '(unnamed)';
+    const msg = document.getElementById('deleteRouteConfirmMessage');
+    if (msg) msg.textContent = `Do you want to delete Route "${name}"?`;
+    openModal('deleteRouteConfirmModal');
+    try { drawCanvas(); } catch (e) {}
+}
+
+function endSectorMapRouteDeleteMode() {
+    sectorMapRouteDeleteActive = false;
+    sectorMapRouteDeleteHoverSegmentRouteIds = [];
+    if (sectorMapRouteDeleteHoverRaf != null) {
+        cancelAnimationFrame(sectorMapRouteDeleteHoverRaf);
+        sectorMapRouteDeleteHoverRaf = null;
+    }
+    document.removeEventListener('mousemove', onSectorMapRouteDeleteDocMouseMove, true);
+    document.removeEventListener('keydown', onSectorMapRouteDeleteKeydown, true);
+    document.getElementById('editSectorModal')?.removeEventListener('contextmenu', onEditSectorContextMenuWhileRouteDeleteMode, true);
+    const hint = document.getElementById('sectorMapDeleteRouteModeHint');
+    if (hint) {
+        hint.style.display = 'none';
+        hint.textContent = '';
+    }
+    hideSectorMapRouteDeleteDisambigPanel();
+    pendingDeleteRouteId = null;
+    const drm = document.getElementById('deleteRouteConfirmModal');
+    if (drm && drm.classList.contains('active')) {
+        closeModal('deleteRouteConfirmModal');
+    }
+    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive && !sectorMapAddRoutePickingActive && !sectorMapRouteEditActive) {
+        canvas.style.cursor = '';
+    }
+    try { drawCanvas(); } catch (e) {}
+}
+
+function onSectorMapRouteDeleteDocMouseMove(e) {
+    if (!sectorMapRouteDeleteActive || !canvas) return;
+    const hint = document.getElementById('sectorMapDeleteRouteModeHint');
+    const confirmOpen = document.getElementById('deleteRouteConfirmModal')?.classList.contains('active');
+    if (hint) {
+        if (confirmOpen) {
+            hint.style.display = 'none';
+        } else {
+            hint.textContent = 'Delete Route';
+            hint.style.display = 'block';
+            hint.style.left = `${e.clientX + 14}px`;
+            hint.style.top = `${e.clientY + 14}px`;
+        }
+    }
+    if (confirmOpen || sectorMapRouteDeleteDisambigVisible) return;
+    const px = eventToSectorCanvasPixel(e);
+    if (!px) return;
+    const picked = findSectorMapRouteIdsNearCanvasSegment(px.x, px.y, 12);
+    if (sectorMapRouteDeleteHoverSegmentIdsEqual(picked)) return;
+    sectorMapRouteDeleteHoverSegmentRouteIds = picked;
+    if (sectorMapRouteDeleteHoverRaf != null) return;
+    sectorMapRouteDeleteHoverRaf = requestAnimationFrame(() => {
+        sectorMapRouteDeleteHoverRaf = null;
+        if (sectorMapRouteDeleteActive) {
+            try { drawCanvas(); } catch (err) {}
+        }
+    });
+}
+
+function onSectorMapRouteDeleteKeydown(e) {
+    if (!sectorMapRouteDeleteActive) return;
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        endSectorMapRouteDeleteMode();
+    }
+}
+
+function onEditSectorContextMenuWhileRouteDeleteMode(e) {
+    if (!sectorMapRouteDeleteActive) return;
+    e.preventDefault();
+    e.stopPropagation();
+    endSectorMapRouteDeleteMode();
+}
+
+function startSectorMapRouteDeleteMode() {
+    hideSectorMapContextMenu();
+    if (!currentSectorId) {
+        alert('Please select an airspace first');
+        return;
+    }
+    const hasDrawableRoute = routes.some(r => r && r.waypointIds && r.waypointIds.length >= 2);
+    if (!hasDrawableRoute) {
+        alert('No routes to delete on the map.');
+        return;
+    }
+    try { endSectorMapAddRoutePickingMode(); } catch (eR) {}
+    try { endSectorMapRouteEditMode(); } catch (eE) {}
+    endSectorMapWaypointPlacement();
+    endSectorMapWaypointDeleteMode();
+    endSectorMapWaypointEditMode();
+    endSectorMapRouteDeleteMode();
+    sectorMapRouteDeleteActive = true;
+    document.addEventListener('mousemove', onSectorMapRouteDeleteDocMouseMove, true);
+    document.addEventListener('keydown', onSectorMapRouteDeleteKeydown, true);
+    document.getElementById('editSectorModal')?.addEventListener('contextmenu', onEditSectorContextMenuWhileRouteDeleteMode, true);
+    if (canvas) canvas.style.cursor = 'crosshair';
+    try { drawCanvas(); } catch (e) {}
+}
+
+function sectorCanvasRouteDeleteMouseDownCapture(e) {
+    if (!sectorMapRouteDeleteActive || e.button !== 0) return;
+    if (!document.getElementById('editSectorModal')?.classList.contains('active')) {
+        endSectorMapRouteDeleteMode();
+        return;
+    }
+    const c = document.getElementById('sectorCanvas');
+    if (!c || e.target !== c) return;
+    const px = eventToSectorCanvasPixel(e);
+    if (!px) return;
+    if (sectorMapRouteDeleteDisambigVisible) {
+        hideSectorMapRouteDeleteDisambigPanel();
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        try { drawCanvas(); } catch (err) {}
+        return;
+    }
+    const near = findSectorMapRouteIdsNearCanvasSegment(px.x, px.y, 12);
+    if (near.length === 0) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (near.length === 1) {
+        openSectorMapDeleteRouteConfirmModal(near[0]);
+        return;
+    }
+    showSectorMapRouteDeleteDisambigPanel(near, e.clientX, e.clientY);
+}
+
+function hideSectorMapRouteEditPickDisambigPanel() {
+    sectorMapRouteEditPickDisambigVisible = false;
+    sectorMapRouteEditPickDisambigRouteIds = [];
+    sectorMapRouteEditPickBoxHoverRouteId = null;
+    const panel = document.getElementById('sectorMapEditRouteDisambigPanel');
+    if (panel) {
+        panel.style.display = 'none';
+        panel.innerHTML = '';
+    }
+}
+
+function showSectorMapRouteEditPickDisambigPanel(routeIds, clientX, clientY) {
+    sectorMapRouteEditPickDisambigVisible = true;
+    sectorMapRouteEditPickDisambigRouteIds = routeIds.slice();
+    sectorMapRouteEditPickBoxHoverRouteId = null;
+    const panel = document.getElementById('sectorMapEditRouteDisambigPanel');
+    if (!panel) return;
+    panel.innerHTML = '';
+    routeIds.forEach(rid => {
+        const route = routes.find(r => r && r.id === rid);
+        const name = route && route.name ? String(route.name) : String(rid);
+        const box = document.createElement('button');
+        box.type = 'button';
+        box.className = 'sector-map-delete-route-disambig-item';
+        box.dataset.routeId = rid;
+        box.textContent = name;
+        box.addEventListener('mouseenter', () => {
+            if (!sectorMapRouteEditActive || sectorMapRouteEditTargetRouteId) return;
+            sectorMapRouteEditPickBoxHoverRouteId = rid;
+            try { drawCanvas(); } catch (e) {}
+        });
+        const commitPick = (ev, routeId) => {
+            if (ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
+            }
+            hideSectorMapRouteEditPickDisambigPanel();
+            beginSectorMapRouteEditDraftForRoute(routeId);
+            try { drawCanvas(); } catch (e) {}
+        };
+        box.addEventListener('mouseup', ev => {
+            if (ev.button !== 0) return;
+            commitPick(ev, rid);
+        });
+        box.addEventListener('keydown', ev => {
+            if (ev.key !== 'Enter' && ev.key !== ' ') return;
+            commitPick(ev, rid);
+        });
+        panel.appendChild(box);
+    });
+    panel.onmouseleave = function () {
+        if (!sectorMapRouteEditActive || sectorMapRouteEditTargetRouteId) return;
+        sectorMapRouteEditPickBoxHoverRouteId = null;
+        try { drawCanvas(); } catch (e) {}
+    };
+    panel.style.display = 'flex';
+    panel.style.flexDirection = 'column';
+    const place = () => {
+        const w = panel.offsetWidth || 200;
+        const h = panel.offsetHeight || 120;
+        const left = Math.max(8, Math.min(clientX + 8, window.innerWidth - w - 8));
+        const top = Math.max(8, Math.min(clientY + 8, window.innerHeight - h - 8));
+        panel.style.left = `${left}px`;
+        panel.style.top = `${top}px`;
+    };
+    place();
+    requestAnimationFrame(place);
+}
+
+function beginSectorMapRouteEditDraftForRoute(routeId) {
+    const route = routes.find(r => r && r.id === routeId);
+    if (!route) return;
+    sectorMapRouteEditTargetRouteId = routeId;
+    const validWpSet = new Set(waypoints.map(w => w && w.id).filter(Boolean));
+    sectorMapRouteEditDraftIds = (route.waypointIds || []).filter(id => validWpSet.has(id));
+    sectorMapRouteEditPickHoverSegmentRouteIds = [];
+    hideSectorMapRouteEditPickDisambigPanel();
+    hideSectorMapRouteEditCommitMenu();
+}
+
+function sectorMapRouteEditClearDragListeners() {
+    document.removeEventListener('mousemove', sectorMapRouteEditDragDocMouseMove, true);
+    document.removeEventListener('mouseup', sectorMapRouteEditDragDocMouseUp, true);
+}
+
+function sectorMapRouteEditCanvasXYForDraftIndex(draftIds, index) {
+    if (!canvas || !draftIds || index < 0 || index >= draftIds.length) return null;
+    const wid = draftIds[index];
+    const waypoint = waypoints.find(w => w && w.id === wid);
+    if (!waypoint || typeof waypoint.latitude !== 'number' || typeof waypoint.longitude !== 'number') return null;
+    updateCentreWaypoint();
+    const { ox: effectiveOriginX, oy: effectiveOriginY } = getSectorCanvasEffectiveOriginPx();
+    if (!isFinite(zoomLevel) || zoomLevel <= 0) return null;
+    const sectorLonScale = getSectorMapLonCosScale();
+    let relLon = waypoint.longitude;
+    let relLat = waypoint.latitude;
+    if (centreWaypoint && isFinite(centreWaypoint.latitude) && isFinite(centreWaypoint.longitude)) {
+        relLon = waypoint.longitude - centreWaypoint.longitude;
+        relLat = waypoint.latitude - centreWaypoint.latitude;
+    }
+    const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
+    const y = effectiveOriginY - relLat * zoomLevel;
+    if (!isFinite(x) || !isFinite(y)) return null;
+    return { x, y };
+}
+
+function sectorMapRouteEditClosestPointOnSegmentXY(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq < 1e-6) return { x: x1, y: y1 };
+    let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+    t = Math.max(0, Math.min(1, t));
+    return { x: x1 + t * dx, y: y1 + t * dy };
+}
+
+function sectorMapRouteEditDragDocMouseMove(e) {
+    if (!sectorMapRouteEditDragType || !canvas) return;
+    const px = eventToSectorCanvasPixel(e);
+    if (px && isFinite(px.x) && isFinite(px.y)) {
+        sectorMapRouteEditDragCursorX = px.x;
+        sectorMapRouteEditDragCursorY = px.y;
+    }
+    const wp = px ? findSectorWaypointAtCanvasPixel(px.x, px.y) : null;
+    const nextId = wp?.id ?? null;
+    const acquireChanged = nextId !== sectorMapRouteEditDragAcquireWaypointId;
+    if (acquireChanged) {
+        sectorMapRouteEditDragAcquireWaypointId = nextId;
+    }
+    try { drawCanvas(); } catch (err) {}
+}
+
+function sectorMapRouteEditDragDocMouseUp(e) {
+    if (!sectorMapRouteEditDragType) return;
+    sectorMapRouteEditClearDragListeners();
+    const wid = sectorMapRouteEditDragAcquireWaypointId;
+    if (wid) {
+        if (sectorMapRouteEditDragType === 'prepend') {
+            if (wid !== sectorMapRouteEditDraftIds[0]) {
+                sectorMapRouteEditDraftIds.unshift(wid);
+            }
+        } else if (sectorMapRouteEditDragType === 'insert' && sectorMapRouteEditInsertSegIndex != null) {
+            const i = sectorMapRouteEditInsertSegIndex;
+            sectorMapRouteEditDraftIds.splice(i + 1, 0, wid);
+        }
+    }
+    sectorMapRouteEditDragType = null;
+    sectorMapRouteEditInsertSegIndex = null;
+    sectorMapRouteEditDragAcquireWaypointId = null;
+    sectorMapRouteEditDragAnchorX = null;
+    sectorMapRouteEditDragAnchorY = null;
+    sectorMapRouteEditDragCursorX = null;
+    sectorMapRouteEditDragCursorY = null;
+    try { drawCanvas(); } catch (err) {}
+}
+
+function sectorMapRouteEditBeginPrepOrInsertDrag(type, segIdx, grabCanvasX, grabCanvasY) {
+    sectorMapRouteEditDragType = type;
+    sectorMapRouteEditInsertSegIndex = type === 'insert' ? segIdx : null;
+    sectorMapRouteEditDragAcquireWaypointId = null;
+    sectorMapRouteEditPendingAddEndWaypointId = null;
+
+    const gx = grabCanvasX;
+    const gy = grabCanvasY;
+    if (type === 'prepend') {
+        const a = sectorMapRouteEditCanvasXYForDraftIndex(sectorMapRouteEditDraftIds, 0);
+        if (a) {
+            sectorMapRouteEditDragAnchorX = a.x;
+            sectorMapRouteEditDragAnchorY = a.y;
+        } else {
+            sectorMapRouteEditDragAnchorX = gx;
+            sectorMapRouteEditDragAnchorY = gy;
+        }
+    } else if (type === 'insert' && segIdx != null && segIdx >= 0) {
+        const p0 = sectorMapRouteEditCanvasXYForDraftIndex(sectorMapRouteEditDraftIds, segIdx);
+        const p1 = sectorMapRouteEditCanvasXYForDraftIndex(sectorMapRouteEditDraftIds, segIdx + 1);
+        if (p0 && p1) {
+            const c = sectorMapRouteEditClosestPointOnSegmentXY(gx, gy, p0.x, p0.y, p1.x, p1.y);
+            sectorMapRouteEditDragAnchorX = c.x;
+            sectorMapRouteEditDragAnchorY = c.y;
+        } else {
+            sectorMapRouteEditDragAnchorX = gx;
+            sectorMapRouteEditDragAnchorY = gy;
+        }
+    } else {
+        sectorMapRouteEditDragAnchorX = gx;
+        sectorMapRouteEditDragAnchorY = gy;
+    }
+    sectorMapRouteEditDragCursorX = gx;
+    sectorMapRouteEditDragCursorY = gy;
+
+    document.addEventListener('mousemove', sectorMapRouteEditDragDocMouseMove, true);
+    document.addEventListener('mouseup', sectorMapRouteEditDragDocMouseUp, true);
+    try { drawCanvas(); } catch (e) {}
+}
+
+function endSectorMapRouteEditMode() {
+    sectorMapRouteEditActive = false;
+    sectorMapRouteEditTargetRouteId = null;
+    sectorMapRouteEditDraftIds = [];
+    sectorMapRouteEditPickHoverSegmentRouteIds = [];
+    if (sectorMapRouteEditPickHoverRaf != null) {
+        cancelAnimationFrame(sectorMapRouteEditPickHoverRaf);
+        sectorMapRouteEditPickHoverRaf = null;
+    }
+    if (sectorMapRouteEditDraftHoverRaf != null) {
+        cancelAnimationFrame(sectorMapRouteEditDraftHoverRaf);
+        sectorMapRouteEditDraftHoverRaf = null;
+    }
+    sectorMapRouteEditClearDragListeners();
+    sectorMapRouteEditDragType = null;
+    sectorMapRouteEditInsertSegIndex = null;
+    sectorMapRouteEditDragAcquireWaypointId = null;
+    sectorMapRouteEditPendingAddEndWaypointId = null;
+    sectorMapRouteEditDragAnchorX = null;
+    sectorMapRouteEditDragAnchorY = null;
+    sectorMapRouteEditDragCursorX = null;
+    sectorMapRouteEditDragCursorY = null;
+    sectorMapRouteEditHoverWaypointId = null;
+    document.removeEventListener('mousemove', onSectorMapRouteEditDocMouseMove, true);
+    document.removeEventListener('keydown', onSectorMapRouteEditKeydown, true);
+    document.getElementById('editSectorModal')?.removeEventListener('contextmenu', onEditSectorContextMenuWhileRouteEditMapMode, true);
+    const hint = document.getElementById('sectorMapEditRouteModeHint');
+    if (hint) {
+        hint.style.display = 'none';
+        hint.textContent = '';
+    }
+    hideSectorMapRouteEditPickDisambigPanel();
+    hideSectorMapRouteEditCommitMenu();
+    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive && !sectorMapAddRoutePickingActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive) {
+        canvas.style.cursor = '';
+    }
+    try { drawCanvas(); } catch (e) {}
+}
+
+function onSectorMapRouteEditDocMouseMove(e) {
+    if (!sectorMapRouteEditActive || !canvas) return;
+    const hint = document.getElementById('sectorMapEditRouteModeHint');
+    const commitMenu = document.getElementById('sectorMapRouteEditCommitMenu');
+    const commitOpen = commitMenu && commitMenu.style.display !== 'none';
+    if (hint) {
+        if (commitOpen) {
+            hint.style.display = 'none';
+        } else {
+            hint.textContent = 'Edit Route';
+            hint.style.display = 'block';
+            hint.style.left = `${e.clientX + 14}px`;
+            hint.style.top = `${e.clientY + 14}px`;
+        }
+    }
+    if (sectorMapRouteEditDragType) return;
+    if (!sectorMapRouteEditTargetRouteId) {
+        if (sectorMapRouteEditPickDisambigVisible) return;
+        const px = eventToSectorCanvasPixel(e);
+        if (!px) return;
+        const picked = findSectorMapRouteIdsNearCanvasSegment(px.x, px.y, 12);
+        if (sectorMapRouteEditPickHoverSegmentIdsEqual(picked)) return;
+        sectorMapRouteEditPickHoverSegmentRouteIds = picked;
+        if (sectorMapRouteEditPickHoverRaf != null) return;
+        sectorMapRouteEditPickHoverRaf = requestAnimationFrame(() => {
+            sectorMapRouteEditPickHoverRaf = null;
+            if (sectorMapRouteEditActive && !sectorMapRouteEditTargetRouteId) {
+                try { drawCanvas(); } catch (err) {}
+            }
+        });
+        return;
+    }
+    const px = eventToSectorCanvasPixel(e);
+    const nextId = px ? (findSectorWaypointAtCanvasPixel(px.x, px.y)?.id ?? null) : null;
+    if (nextId === sectorMapRouteEditHoverWaypointId) return;
+    sectorMapRouteEditHoverWaypointId = nextId;
+    if (sectorMapRouteEditDraftHoverRaf != null) return;
+    sectorMapRouteEditDraftHoverRaf = requestAnimationFrame(() => {
+        sectorMapRouteEditDraftHoverRaf = null;
+        if (sectorMapRouteEditActive && sectorMapRouteEditTargetRouteId) {
+            try { drawCanvas(); } catch (err) {}
+        }
+    });
+}
+
+function onSectorMapRouteEditKeydown(e) {
+    if (!sectorMapRouteEditActive) return;
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        endSectorMapRouteEditMode();
+    }
+}
+
+function onEditSectorContextMenuWhileRouteEditMapMode(e) {
+    if (!sectorMapRouteEditActive) return;
+    e.preventDefault();
+    e.stopPropagation();
+    hideSectorMapContextMenu();
+    if (!sectorMapRouteEditTargetRouteId) {
+        endSectorMapRouteEditMode();
+        return;
+    }
+    hideSectorMapRouteEditCommitMenu();
+    showSectorMapRouteEditCommitMenu(e.clientX, e.clientY);
+}
+
+function applySectorMapRouteEditSave() {
+    if (!sectorMapRouteEditTargetRouteId) return;
+    if (sectorMapRouteEditDraftIds.length < 2) {
+        alert('A route must have at least 2 waypoints.');
+        return;
+    }
+    const route = routes.find(r => r && r.id === sectorMapRouteEditTargetRouteId);
+    if (!route) return;
+    route.waypointIds = sectorMapRouteEditDraftIds.slice();
+    cleanupInvalidRoutes();
+    renderRoutesList();
+    hideSectorMapRouteEditCommitMenu();
+    endSectorMapRouteEditMode();
+}
+
+function startSectorMapRouteEditMode() {
+    hideSectorMapContextMenu();
+    hideSectorMapRouteEditCommitMenu();
+    if (!currentSectorId) {
+        alert('Please select an airspace first');
+        return;
+    }
+    const hasDrawableRoute = routes.some(r => r && r.waypointIds && r.waypointIds.length >= 2);
+    if (!hasDrawableRoute) {
+        alert('No routes to edit on the map.');
+        return;
+    }
+    try { endSectorMapAddRoutePickingMode(); } catch (eR) {}
+    try { endSectorMapRouteDeleteMode(); } catch (eD) {}
+    endSectorMapWaypointPlacement();
+    endSectorMapWaypointDeleteMode();
+    endSectorMapWaypointEditMode();
+    endSectorMapRouteEditMode();
+    sectorMapRouteEditActive = true;
+    sectorMapRouteEditTargetRouteId = null;
+    document.addEventListener('mousemove', onSectorMapRouteEditDocMouseMove, true);
+    document.addEventListener('keydown', onSectorMapRouteEditKeydown, true);
+    document.getElementById('editSectorModal')?.addEventListener('contextmenu', onEditSectorContextMenuWhileRouteEditMapMode, true);
+    if (canvas) canvas.style.cursor = 'crosshair';
+    try { drawCanvas(); } catch (e) {}
+}
+
+function sectorCanvasRouteEditMouseDownCapture(e) {
+    if (!sectorMapRouteEditActive) return;
+    if (!document.getElementById('editSectorModal')?.classList.contains('active')) {
+        endSectorMapRouteEditMode();
+        return;
+    }
+    const c = document.getElementById('sectorCanvas');
+    if (!c || e.target !== c) return;
+    const px = eventToSectorCanvasPixel(e);
+    if (!px) return;
+
+    if (!sectorMapRouteEditTargetRouteId) {
+        if (e.button !== 0) return;
+        if (sectorMapRouteEditPickDisambigVisible) {
+            hideSectorMapRouteEditPickDisambigPanel();
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            try { drawCanvas(); } catch (err) {}
+            return;
+        }
+        const near = findSectorMapRouteIdsNearCanvasSegment(px.x, px.y, 12);
+        if (near.length === 0) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (near.length === 1) {
+            beginSectorMapRouteEditDraftForRoute(near[0]);
+            try { drawCanvas(); } catch (err) {}
+            return;
+        }
+        showSectorMapRouteEditPickDisambigPanel(near, e.clientX, e.clientY);
+        return;
+    }
+
+    if (e.button === 1) {
+        const wp = findSectorWaypointAtCanvasPixel(px.x, px.y);
+        if (!wp) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const idx = sectorMapRouteEditDraftIds.lastIndexOf(wp.id);
+        if (idx === -1) return;
+        sectorMapRouteEditDraftIds.splice(idx, 1);
+        try { drawCanvas(); } catch (err) {}
+        return;
+    }
+    if (e.button !== 0) return;
+
+    if (sectorMapRouteEditDragType) return;
+
+    const wpHit = findSectorWaypointAtCanvasPixel(px.x, px.y);
+    const draft0 = sectorMapRouteEditDraftIds[0];
+    if (wpHit && draft0 && wpHit.id === draft0) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        sectorMapRouteEditBeginPrepOrInsertDrag('prepend', null, px.x, px.y);
+        return;
+    }
+    if (sectorMapRouteEditDraftIds.length >= 2) {
+        const segIdx = findDraftSegmentIndexNearCanvasPixel(px.x, px.y, sectorMapRouteEditDraftIds, 14);
+        if (segIdx >= 0) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            sectorMapRouteEditBeginPrepOrInsertDrag('insert', segIdx, px.x, px.y);
+            return;
+        }
+    }
+    if (wpHit) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        sectorMapRouteEditPendingAddEndWaypointId = wpHit.id;
+        sectorMapRouteEditAddEndStartClientX = e.clientX;
+        sectorMapRouteEditAddEndStartClientY = e.clientY;
+        return;
+    }
+}
+
+function sectorCanvasRouteEditMouseUpCapture(e) {
+    if (!sectorMapRouteEditActive || !sectorMapRouteEditTargetRouteId || e.button !== 0) return;
+    if (sectorMapRouteEditDragType) return;
+    const pending = sectorMapRouteEditPendingAddEndWaypointId;
+    if (pending == null) return;
+    const dx = e.clientX - sectorMapRouteEditAddEndStartClientX;
+    const dy = e.clientY - sectorMapRouteEditAddEndStartClientY;
+    sectorMapRouteEditPendingAddEndWaypointId = null;
+    if (dx * dx + dy * dy > 144) return;
+    const px = eventToSectorCanvasPixel(e);
+    const wp = px ? findSectorWaypointAtCanvasPixel(px.x, px.y) : null;
+    if (wp && wp.id === pending) {
+        sectorMapRouteEditDraftIds.push(wp.id);
+        try { drawCanvas(); } catch (err) {}
+    }
+}
+
+function onSectorMapAddRoutePickingDocMouseMove(e) {
+    if (!sectorMapAddRoutePickingActive || !canvas) return;
+    const hint = document.getElementById('sectorMapAddRouteModeHint');
+    if (hint) {
+        hint.textContent = 'Add Route';
+        hint.style.display = 'block';
+        hint.style.left = `${e.clientX + 14}px`;
+        hint.style.top = `${e.clientY + 14}px`;
+    }
+    const px = eventToSectorCanvasPixel(e);
+    const nextId = px ? (findSectorWaypointAtCanvasPixel(px.x, px.y)?.id ?? null) : null;
+    if (nextId === sectorMapAddRouteHoverWaypointId) return;
+    sectorMapAddRouteHoverWaypointId = nextId;
+    if (sectorMapAddRouteHoverRaf != null) return;
+    sectorMapAddRouteHoverRaf = requestAnimationFrame(() => {
+        sectorMapAddRouteHoverRaf = null;
+        if (sectorMapAddRoutePickingActive) {
+            try { drawCanvas(); } catch (err) {}
+        }
+    });
+}
+
+function onSectorMapAddRoutePickingKeydown(e) {
+    if (!sectorMapAddRoutePickingActive) return;
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        endSectorMapAddRoutePickingMode();
+    }
+}
+
+function onEditSectorContextMenuWhileAddRoutePickingMode(e) {
+    if (!sectorMapAddRoutePickingActive) return;
+    e.preventDefault();
+    e.stopPropagation();
+    hideSectorMapContextMenu();
+    showSectorMapAddRouteCommitMenu(e.clientX, e.clientY);
+}
+
+function startSectorMapAddRoutePickingMode() {
+    hideSectorMapContextMenu();
+    hideSectorMapAddRouteCommitMenu();
+    if (!currentSectorId) {
+        alert('Please select an airspace first');
+        return;
+    }
+    if (waypoints.length < 2) {
+        alert('You need at least 2 waypoints to create a route');
+        return;
+    }
+    try { endSectorMapRouteDeleteMode(); } catch (eRt) {}
+    try { endSectorMapRouteEditMode(); } catch (eRe) {}
+    endSectorMapWaypointPlacement();
+    endSectorMapWaypointDeleteMode();
+    endSectorMapWaypointEditMode();
+    endSectorMapAddRoutePickingMode();
+    sectorMapAddRoutePickingActive = true;
+    document.addEventListener('mousemove', onSectorMapAddRoutePickingDocMouseMove, true);
+    document.addEventListener('keydown', onSectorMapAddRoutePickingKeydown, true);
+    document.getElementById('editSectorModal')?.addEventListener('contextmenu', onEditSectorContextMenuWhileAddRoutePickingMode, true);
+    if (canvas) canvas.style.cursor = 'crosshair';
+    try { drawCanvas(); } catch (e) {}
+}
+
+function sectorCanvasAddRoutePickingMouseDownCapture(e) {
+    if (!sectorMapAddRoutePickingActive || (e.button !== 0 && e.button !== 1)) return;
+    if (!document.getElementById('editSectorModal')?.classList.contains('active')) {
+        endSectorMapAddRoutePickingMode();
+        return;
+    }
+    const c = document.getElementById('sectorCanvas');
+    if (!c || e.target !== c) return;
+    const px = eventToSectorCanvasPixel(e);
+    if (!px) return;
+    const wp = findSectorWaypointAtCanvasPixel(px.x, px.y);
+    if (e.button === 0) {
+        if (!wp) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        sectorMapAddRoutePickedIds.push(wp.id);
+        try { drawCanvas(); } catch (err) {}
+        return;
+    }
+    if (e.button === 1) {
+        if (!wp) return;
+        const idx = sectorMapAddRoutePickedIds.lastIndexOf(wp.id);
+        if (idx === -1) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        sectorMapAddRoutePickedIds.splice(idx, 1);
+        try { drawCanvas(); } catch (err) {}
+    }
 }
 
 function onSectorMapEditModeDocMouseMove(e) {
@@ -16796,6 +17911,9 @@ function startSectorMapWaypointEditMode() {
         alert('Please select an airspace first');
         return;
     }
+    try { endSectorMapAddRoutePickingMode(); } catch (eR) {}
+    try { endSectorMapRouteDeleteMode(); } catch (eRt) {}
+    try { endSectorMapRouteEditMode(); } catch (eRe) {}
     endSectorMapWaypointPlacement();
     endSectorMapWaypointDeleteMode();
     endSectorMapWaypointEditMode();
@@ -16887,6 +18005,9 @@ function startSectorMapWaypointDeleteMode() {
         alert('Please select an airspace first');
         return;
     }
+    try { endSectorMapAddRoutePickingMode(); } catch (eR) {}
+    try { endSectorMapRouteDeleteMode(); } catch (eRt) {}
+    try { endSectorMapRouteEditMode(); } catch (eRe) {}
     endSectorMapWaypointPlacement();
     endSectorMapWaypointEditMode();
     endSectorMapWaypointDeleteMode();
@@ -16951,6 +18072,9 @@ function startSectorMapWaypointPlacement() {
         alert('Please select an airspace first');
         return;
     }
+    try { endSectorMapAddRoutePickingMode(); } catch (eR) {}
+    try { endSectorMapRouteDeleteMode(); } catch (eRt) {}
+    try { endSectorMapRouteEditMode(); } catch (eRe) {}
     try { endSectorMapWaypointDeleteMode(); } catch (e) {}
     try { endSectorMapWaypointEditMode(); } catch (eE) {}
     endSectorMapWaypointPlacement();
@@ -16994,6 +18118,10 @@ function ensureSectorMapCanvasExtras() {
     c.addEventListener('mousedown', sectorCanvasMeasurementLabelMousedownCapture, true);
     c.addEventListener('mousedown', sectorCanvasDeleteModeMouseDownCapture, true);
     c.addEventListener('mousedown', sectorCanvasEditModeMouseDownCapture, true);
+    c.addEventListener('mousedown', sectorCanvasRouteDeleteMouseDownCapture, true);
+    c.addEventListener('mousedown', sectorCanvasRouteEditMouseDownCapture, true);
+    c.addEventListener('mouseup', sectorCanvasRouteEditMouseUpCapture, true);
+    c.addEventListener('mousedown', sectorCanvasAddRoutePickingMouseDownCapture, true);
     c.addEventListener('mousedown', sectorCanvasPlacementMouseDownCapture, true);
 }
 
@@ -17003,7 +18131,7 @@ function ensureVisualizationCanvasContextMenu() {
     vc.dataset.sectorMapVizContextBound = '1';
     vc.addEventListener('contextmenu', function(e) {
         if (!document.getElementById('editSectorModal')?.classList.contains('active')) return;
-        if (sectorMapWaypointDeleteActive || sectorMapWaypointPlacementActive || sectorMapWaypointEditActive) return;
+        if (sectorMapWaypointDeleteActive || sectorMapWaypointPlacementActive || sectorMapWaypointEditActive || sectorMapAddRoutePickingActive || sectorMapRouteDeleteActive || sectorMapRouteEditActive) return;
         e.preventDefault();
         hideSectorMapContextMenu();
         showSectorMapContextMenu(e.clientX, e.clientY);
@@ -17171,6 +18299,9 @@ function loadSectorData(sectorId) {
         cleanupInvalidRoutes();
 
         try { clearSectorMapMeasurements(); } catch (eClr) {}
+        try { endSectorMapAddRoutePickingMode(); } catch (ePick) {}
+        try { endSectorMapRouteDeleteMode(); } catch (eRt) {}
+        try { endSectorMapRouteEditMode(); } catch (eRe) {}
         
         document.getElementById('editSectorTitle').textContent = `Edit Airspace: ${sector.name}`;
         
@@ -17544,6 +18675,34 @@ function addWaypointInputField() {
     `;
     container.appendChild(newGroup);
     setupAutocomplete(newGroup.querySelector('.route-waypoint-input'));
+}
+
+function openAddRouteModalWithWaypointIdList(orderedWaypointIds) {
+    const ids = Array.isArray(orderedWaypointIds) ? orderedWaypointIds.filter(id => id != null && id !== '') : [];
+    if (ids.length < 2) return;
+    delete document.getElementById('addRouteForm').dataset.editingRouteId;
+    document.getElementById('routeName').value = '';
+    const modalTitle = document.querySelector('#addRouteModal .modal-header h2');
+    if (modalTitle) modalTitle.textContent = 'Add Route';
+    const container = document.getElementById('routeWaypointsContainer');
+    container.innerHTML = '';
+    ids.forEach(waypointId => {
+        const waypoint = waypoints.find(w => w && w.id === waypointId);
+        if (!waypoint) return;
+        const newGroup = document.createElement('div');
+        newGroup.className = 'waypoint-input-group';
+        const nameEsc = String(waypoint.name || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+        newGroup.innerHTML = `
+                <input type="text" class="route-waypoint-input form-input" placeholder="Type waypoint name..." autocomplete="off" value="${nameEsc}" data-waypoint-id="${waypoint.id}">
+                <div class="autocomplete-suggestions" style="display: none;"></div>
+                <div class="waypoint-error" style="display: none; color: #ff4444; font-size: 0.8rem; margin-top: 0.25rem;">No match</div>
+            `;
+        container.appendChild(newGroup);
+        setupAutocomplete(newGroup.querySelector('.route-waypoint-input'));
+    });
+    addWaypointInputField();
+    openModal('addRouteModal');
+    setTimeout(() => document.getElementById('routeName')?.focus(), 100);
 }
 
 // Edit route
@@ -19309,6 +20468,42 @@ document.addEventListener('DOMContentLoaded', async function() {
         e.stopPropagation();
         startSectorMapWaypointEditMode();
     });
+    document.getElementById('sectorMapContextAddRouteBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        startSectorMapAddRoutePickingMode();
+    });
+    document.getElementById('sectorMapContextDeleteRouteBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        startSectorMapRouteDeleteMode();
+    });
+    document.getElementById('sectorMapContextEditRouteBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        startSectorMapRouteEditMode();
+    });
+    document.getElementById('sectorMapRouteEditSaveBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        applySectorMapRouteEditSave();
+    });
+    document.getElementById('sectorMapRouteEditCancelPickBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        hideSectorMapRouteEditCommitMenu();
+        endSectorMapRouteEditMode();
+    });
+    document.getElementById('sectorMapAddRouteSaveBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        if (!sectorMapAddRoutePickingActive) return;
+        if (sectorMapAddRoutePickedIds.length < 2) {
+            alert('Select at least two waypoints for a route.');
+            return;
+        }
+        const ids = sectorMapAddRoutePickedIds.slice();
+        endSectorMapAddRoutePickingMode();
+        openAddRouteModalWithWaypointIdList(ids);
+    });
+    document.getElementById('sectorMapAddRouteCancelPickBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        endSectorMapAddRoutePickingMode();
+    });
 
     document.getElementById('deleteWaypointConfirmDeleteBtn')?.addEventListener('click', function() {
         const id = pendingDeleteWaypointId;
@@ -19323,11 +20518,41 @@ document.addEventListener('DOMContentLoaded', async function() {
         closeModal('deleteWaypointConfirmModal');
     });
 
+    document.getElementById('deleteRouteConfirmDeleteBtn')?.addEventListener('click', function() {
+        const id = pendingDeleteRouteId;
+        if (id) deleteRoute(id);
+        endSectorMapRouteDeleteMode();
+    });
+    document.getElementById('deleteRouteConfirmCancelBtn')?.addEventListener('click', function() {
+        endSectorMapRouteDeleteMode();
+    });
+    document.getElementById('closeDeleteRouteConfirmBtn')?.addEventListener('click', function() {
+        endSectorMapRouteDeleteMode();
+    });
+
     document.addEventListener('click', function(e) {
         const menu = document.getElementById('sectorMapContextMenu');
-        if (!menu || menu.style.display === 'none') return;
-        if (menu.contains(e.target)) return;
-        hideSectorMapContextMenu();
+        if (menu && menu.style.display !== 'none' && !menu.contains(e.target)) {
+            hideSectorMapContextMenu();
+        }
+        const commitMenu = document.getElementById('sectorMapAddRouteCommitMenu');
+        if (commitMenu && commitMenu.style.display !== 'none' && !commitMenu.contains(e.target)) {
+            hideSectorMapAddRouteCommitMenu();
+        }
+        const routeDisambig = document.getElementById('sectorMapDeleteRouteDisambigPanel');
+        if (routeDisambig && routeDisambig.style.display !== 'none' && sectorMapRouteDeleteDisambigVisible && !routeDisambig.contains(e.target)) {
+            hideSectorMapRouteDeleteDisambigPanel();
+            try { drawCanvas(); } catch (eD) {}
+        }
+        const routeEditPickDisambig = document.getElementById('sectorMapEditRouteDisambigPanel');
+        if (routeEditPickDisambig && routeEditPickDisambig.style.display !== 'none' && sectorMapRouteEditPickDisambigVisible && !routeEditPickDisambig.contains(e.target)) {
+            hideSectorMapRouteEditPickDisambigPanel();
+            try { drawCanvas(); } catch (eEd) {}
+        }
+        const routeEditCommit = document.getElementById('sectorMapRouteEditCommitMenu');
+        if (routeEditCommit && routeEditCommit.style.display !== 'none' && !routeEditCommit.contains(e.target)) {
+            hideSectorMapRouteEditCommitMenu();
+        }
     });
 
     // Add Multiple Waypoints button handler
