@@ -301,6 +301,50 @@ footer {
     align-items: center;
 }
 
+/* Edit Airspace: map right-click menu + click-to-place waypoint hint */
+.sector-map-context-menu {
+    position: fixed;
+    z-index: 1400;
+    min-width: 10rem;
+    padding: 0.35rem 0;
+    background: rgba(26, 47, 74, 0.98);
+    border: 1px solid rgba(74, 144, 226, 0.45);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.sector-map-context-menu-item {
+    display: block;
+    width: 100%;
+    padding: 0.55rem 1rem;
+    text-align: left;
+    border: none;
+    background: transparent;
+    color: rgba(245, 247, 250, 0.95);
+    font-size: 0.95rem;
+    cursor: pointer;
+}
+
+.sector-map-context-menu-item:hover {
+    background: rgba(74, 144, 226, 0.25);
+}
+
+.sector-map-placement-hint {
+    position: fixed;
+    z-index: 1399;
+    pointer-events: none;
+    padding: 0.35rem 0.6rem;
+    max-width: min(90vw, 22rem);
+    background: rgba(15, 23, 42, 0.92);
+    border: 1px solid rgba(74, 144, 226, 0.5);
+    border-radius: 6px;
+    color: rgba(245, 247, 250, 0.95);
+    font-size: 0.8rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    line-height: 1.35;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
 /* Overlays inside fullscreen sim (nested .modal siblings) must sit above radar/canvas */
 #simulationModal > .modal.active {
     z-index: 1100;

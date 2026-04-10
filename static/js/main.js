@@ -69,6 +69,11 @@ function saveExercises(exercises) {
 }
 
 // Modal management
+function refreshBodyOverflowForModals() {
+    const hasActive = document.querySelector('.modal.active');
+    document.body.style.overflow = hasActive ? 'hidden' : '';
+}
+
 function openModal(modalId) {
     const modal = document.getElementById(modalId);
     if (modal) {
@@ -131,8 +136,18 @@ function closeModal(modalId) {
         if (modalId === 'joinSessionAssignModal') {
             try { stopJoinAssignModalPolling(); } catch (e) {}
         }
+        if (modalId === 'editSectorModal') {
+            try { endSectorMapWaypointPlacement(); } catch (e) {}
+            try { endSectorMapWaypointDeleteMode(); } catch (eD) {}
+            try { endSectorMapWaypointEditMode(); } catch (eE) {}
+            try { clearSectorMapMeasurements(); } catch (eM) {}
+            try { hideSectorMapContextMenu(); } catch (e2) {}
+        }
+        if (modalId === 'deleteWaypointConfirmModal') {
+            pendingDeleteWaypointId = null;
+        }
         modal.classList.remove('active');
-        document.body.style.overflow = '';
+        refreshBodyOverflowForModals();
     }
 }
 
@@ -2926,6 +2941,8 @@ function populateSectorSelectForEdit() {
 let canvas, ctx;
 let simulationCanvas, simulationCtx; // Separate canvas for simulation
 let currentSectorId = null;
+/** JSON snapshot for Edit Airspace dirty detection (set after load / successful save). */
+let editSectorBaselineJson = null;
 let currentSectorVerticalLimits = null; // { topFl:number, bottomFl:number, transitionFl:number } | null
 let currentSectorAirports = []; // [{id, icao, phraseology, elevationFt, arpCoord, arpLat, arpLon, runways:[...]}]
 let expandedSectorAirportIds = new Set();
@@ -2940,6 +2957,26 @@ let atcSectors = []; // { id, name, boundary: { id, points[] }, verticalLimits: 
 let gridSpacing = 50;
 let originX = 0;
 let originY = 0;
+/** Map: right-click → Add Waypoint → move cursor (hint) → left-click opens form with coords. */
+let sectorMapWaypointPlacementActive = false;
+/** Map: right-click → Delete Waypoint → hover highlights → left-click confirms in modal. */
+let sectorMapWaypointDeleteActive = false;
+let sectorMapDeleteHoverWaypointId = null;
+let sectorMapDeleteHoverRaf = null;
+let pendingDeleteWaypointId = null;
+/** Map: right-click → Edit Waypoint → hover highlights (orange) → left-click opens edit modal. */
+let sectorMapWaypointEditActive = false;
+let sectorMapEditHoverWaypointId = null;
+let sectorMapEditHoverRaf = null;
+/** Edit Airspace: middle-click drag distance tool (isolated from simulation `measurements`). */
+let sectorMapIsMeasuring = false;
+let sectorMapMeasureMiddleDown = false;
+let sectorMapMeasureStartLatLon = null;
+let sectorMapMeasureCurrentPx = null;
+let sectorMapMeasurements = [];
+let sectorMapMeasurementTextBounds = [];
+let sectorMapMeasurementColorCounter = 0;
+let sectorMapActiveMeasurementColor = null;
 let centreWaypoint = null; // CENTER/CENTRE waypoint coordinates
 let zoomLevel = 1.0;
 let panX = 0;
@@ -10895,7 +10932,9 @@ function initCanvas() {
     
     // Add event listeners for zoom and pan
     setupCanvasInteractions();
-    
+    ensureSectorMapCanvasExtras();
+    ensureVisualizationCanvasContextMenu();
+
     drawCanvas();
 }
 
@@ -12456,6 +12495,31 @@ function getSimulationLonCosScale() {
         if (n > 0) refLat = sum / n;
     }
     if (refLat == null || !isFinite(refLat)) return 1;
+    const c = Math.cos((refLat * Math.PI) / 180);
+    if (!isFinite(c) || Math.abs(c) < 1e-10) return 1;
+    return c;
+}
+
+/** cos(refLat) for Edit Airspace map — equirectangular lon × cos φ₀ (same idea as simulation). */
+function getSectorMapLonCosScale() {
+    updateCentreWaypoint();
+    if (centreWaypoint && isFinite(centreWaypoint.latitude)) {
+        const c = Math.cos((centreWaypoint.latitude * Math.PI) / 180);
+        if (isFinite(c) && Math.abs(c) >= 1e-10) return c;
+        return 1;
+    }
+    if (!Array.isArray(waypoints) || waypoints.length === 0) return 1;
+    let sum = 0;
+    let n = 0;
+    for (let i = 0; i < waypoints.length; i++) {
+        const wp = waypoints[i];
+        if (wp && isFinite(wp.latitude)) {
+            sum += wp.latitude;
+            n++;
+        }
+    }
+    if (n === 0) return 1;
+    const refLat = sum / n;
     const c = Math.cos((refLat * Math.PI) / 180);
     if (!isFinite(c) || Math.abs(c) < 1e-10) return 1;
     return c;
@@ -15741,8 +15805,9 @@ function autoFitZoom() {
     }
     
     // Calculate zoom to fit
+    const sectorLonScale = getSectorMapLonCosScale();
     const latZoom = (canvas.height * 0.8) / paddedLatRange;
-    const lonZoom = (canvas.width * 0.8) / paddedLonRange;
+    const lonZoom = (canvas.width * 0.8) / (paddedLonRange * sectorLonScale);
     zoomLevel = Math.min(latZoom, lonZoom);
     
     // Ensure minimum zoom level and validate
@@ -15759,7 +15824,7 @@ function autoFitZoom() {
         const centerLon = (minRelLon + maxRelLon) / 2;
         
         if (isFinite(centerLat) && isFinite(centerLon)) {
-            panX = -(centerLon * zoomLevel);
+            panX = -(centerLon * zoomLevel * sectorLonScale);
             panY = centerLat * zoomLevel;
         } else {
             panX = 0;
@@ -15770,6 +15835,87 @@ function autoFitZoom() {
     // Ensure pan values are finite
     if (!isFinite(panX)) panX = 0;
     if (!isFinite(panY)) panY = 0;
+}
+
+function getNextSectorMapMeasurementColor() {
+    const color = MEASUREMENT_COLORS[sectorMapMeasurementColorCounter % MEASUREMENT_COLORS.length];
+    sectorMapMeasurementColorCounter += 1;
+    return color;
+}
+
+function clearSectorMapMeasurements() {
+    sectorMapIsMeasuring = false;
+    sectorMapMeasureMiddleDown = false;
+    sectorMapMeasureStartLatLon = null;
+    sectorMapMeasureCurrentPx = null;
+    sectorMapMeasurements = [];
+    sectorMapMeasurementTextBounds = [];
+    sectorMapActiveMeasurementColor = null;
+    document.removeEventListener('mousemove', sectorMapMeasureDocMouseMove, true);
+    document.removeEventListener('mouseup', sectorMapMeasureDocMouseUp, true);
+}
+
+function sectorMapMeasureDocMouseMove(e) {
+    if (!sectorMapMeasureMiddleDown || !sectorMapIsMeasuring) return;
+    const px = eventToSectorCanvasPixel(e);
+    if (!px) return;
+    sectorMapMeasureCurrentPx = { x: px.x, y: px.y };
+    try { drawCanvas(); } catch (err) {}
+}
+
+function sectorMapMeasureDocMouseUp(e) {
+    if (e.button !== 1) return;
+    if (!sectorMapMeasureMiddleDown) return;
+    sectorMapMeasureMiddleDown = false;
+    document.removeEventListener('mousemove', sectorMapMeasureDocMouseMove, true);
+    document.removeEventListener('mouseup', sectorMapMeasureDocMouseUp, true);
+
+    if (!sectorMapIsMeasuring || !sectorMapMeasureStartLatLon || !sectorMapMeasureCurrentPx) {
+        sectorMapIsMeasuring = false;
+        sectorMapMeasureStartLatLon = null;
+        sectorMapMeasureCurrentPx = null;
+        sectorMapActiveMeasurementColor = null;
+        try { drawCanvas(); } catch (err) {}
+        return;
+    }
+
+    updateCentreWaypoint();
+    const endLL = canvasPixelToSectorLatLon(sectorMapMeasureCurrentPx.x, sectorMapMeasureCurrentPx.y);
+    const s = sectorMapMeasureStartLatLon;
+    sectorMapIsMeasuring = false;
+    sectorMapMeasureStartLatLon = null;
+    sectorMapMeasureCurrentPx = null;
+    const col = sectorMapActiveMeasurementColor || getNextSectorMapMeasurementColor();
+    sectorMapActiveMeasurementColor = null;
+
+    if (s && isFinite(s.lat) && isFinite(s.lon) && endLL && isFinite(endLL.latitude) && isFinite(endLL.longitude)) {
+        sectorMapMeasurements.push({
+            start: { type: 'coord', lat: s.lat, lon: s.lon },
+            end: { type: 'coord', lat: endLL.latitude, lon: endLL.longitude },
+            color: col
+        });
+    }
+    try { drawCanvas(); } catch (err) {}
+}
+
+function sectorCanvasMeasurementLabelMousedownCapture(e) {
+    if (e.button !== 0) return;
+    if (!document.getElementById('editSectorModal')?.classList.contains('active')) return;
+    const c = document.getElementById('sectorCanvas');
+    if (!c || e.target !== c) return;
+    if (!sectorMapMeasurementTextBounds.length) return;
+    const px = eventToSectorCanvasPixel(e);
+    if (!px) return;
+    for (let i = sectorMapMeasurementTextBounds.length - 1; i >= 0; i--) {
+        const b = sectorMapMeasurementTextBounds[i];
+        if (px.x >= b.x && px.x <= b.x + b.width && px.y >= b.y && px.y <= b.y + b.height) {
+            sectorMapMeasurements.splice(b.index, 1);
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            try { drawCanvas(); } catch (err) {}
+            return;
+        }
+    }
 }
 
 // Setup canvas interactions (zoom and pan)
@@ -15792,23 +15938,49 @@ function setupCanvasInteractions() {
             const centerY = canvas.height / 2;
             
             // Calculate world coordinates at center before zoom
-            const worldX = (centerX - originX - panX) / zoomLevel;
+            const sectorLonScale = getSectorMapLonCosScale();
+            const worldX = (centerX - originX - panX) / (zoomLevel * sectorLonScale);
             const worldY = -(centerY - originY - panY) / zoomLevel;
             
             // Apply new zoom
             zoomLevel = newZoom;
             
             // Adjust pan to keep center point fixed
-            panX = centerX - originX - worldX * zoomLevel;
+            panX = centerX - originX - worldX * zoomLevel * sectorLonScale;
             panY = centerY - originY + worldY * zoomLevel;
             
             drawCanvas();
         }
     });
+
+    canvas.addEventListener('auxclick', function(e) {
+        if (e.button === 1) e.preventDefault();
+    });
     
     // Mouse drag panning
     canvas.addEventListener('mousedown', function(e) {
+        if (e.button === 1) {
+            if (!document.getElementById('editSectorModal')?.classList.contains('active')) return;
+            if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive) return;
+            if (e.target !== canvas) return;
+            const px = eventToSectorCanvasPixel(e);
+            if (!px) return;
+            e.preventDefault();
+            updateCentreWaypoint();
+            const ll = canvasPixelToSectorLatLon(px.x, px.y);
+            if (!isFinite(ll.latitude) || !isFinite(ll.longitude)) return;
+            sectorMapMeasureMiddleDown = true;
+            sectorMapIsMeasuring = true;
+            sectorMapMeasureStartLatLon = { lat: ll.latitude, lon: ll.longitude };
+            sectorMapMeasureCurrentPx = { x: px.x, y: px.y };
+            sectorMapActiveMeasurementColor = getNextSectorMapMeasurementColor();
+            document.addEventListener('mousemove', sectorMapMeasureDocMouseMove, true);
+            document.addEventListener('mouseup', sectorMapMeasureDocMouseUp, true);
+            try { drawCanvas(); } catch (err) {}
+            return;
+        }
         if (e.button === 0) { // Left mouse button
+            if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive) return;
             isDragging = true;
             dragStartX = e.clientX;
             dragStartY = e.clientY;
@@ -15819,6 +15991,10 @@ function setupCanvasInteractions() {
     });
     
     canvas.addEventListener('mousemove', function(e) {
+        if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive) {
+            canvas.style.cursor = 'crosshair';
+            return;
+        }
         if (isDragging) {
             const deltaX = e.clientX - dragStartX;
             const deltaY = e.clientY - dragStartY;
@@ -15835,13 +16011,21 @@ function setupCanvasInteractions() {
     canvas.addEventListener('mouseup', function(e) {
         if (e.button === 0) {
             isDragging = false;
-            canvas.style.cursor = 'default';
+            if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive) {
+                canvas.style.cursor = 'crosshair';
+            } else {
+                canvas.style.cursor = 'default';
+            }
         }
     });
     
     canvas.addEventListener('mouseleave', function() {
         isDragging = false;
-        canvas.style.cursor = 'default';
+        if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive) {
+            canvas.style.cursor = 'crosshair';
+        } else {
+            canvas.style.cursor = 'default';
+        }
     });
 }
 
@@ -15888,6 +16072,7 @@ function drawCanvas() {
     
     const effectiveOriginX = originX + panX;
     const effectiveOriginY = originY + panY;
+    const sectorLonScale = getSectorMapLonCosScale();
     
     // Draw grid if enabled (every 5 minutes = 0.0833 degrees)
     if (showGrid) {
@@ -15908,9 +16093,9 @@ function drawCanvas() {
         
         // Calculate visible geographic bounds
         // Convert canvas corners to geographic coordinates
-        const topLeftRelLon = (0 - effectiveOriginX) / zoomLevel;
+        const topLeftRelLon = (0 - effectiveOriginX) / (zoomLevel * sectorLonScale);
         const topLeftRelLat = -(0 - effectiveOriginY) / zoomLevel; // Negative because Y is flipped
-        const bottomRightRelLon = (canvas.width - effectiveOriginX) / zoomLevel;
+        const bottomRightRelLon = (canvas.width - effectiveOriginX) / (zoomLevel * sectorLonScale);
         const bottomRightRelLat = -(canvas.height - effectiveOriginY) / zoomLevel;
         
         const lonMin = refLon + Math.min(topLeftRelLon, bottomRightRelLon);
@@ -15932,7 +16117,7 @@ function drawCanvas() {
         // Draw vertical lines (longitude) - every 5 minutes
         for (let lon = startLon; lon <= endLon; lon += gridIntervalDegrees) {
             const relLon = lon - refLon;
-            const x = effectiveOriginX + relLon * zoomLevel;
+            const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
             
             // Only draw if within canvas bounds
             if (x >= -10 && x <= canvas.width + 10) {
@@ -16028,7 +16213,7 @@ function drawCanvas() {
                 relLat = waypoint.latitude - centreWaypoint.latitude;
             }
             
-            const x = effectiveOriginX + relLon * zoomLevel;
+            const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
             const y = effectiveOriginY - relLat * zoomLevel; // Flip Y axis
             
             // Validate coordinates are numbers
@@ -16087,7 +16272,7 @@ function drawCanvas() {
                 relLat = point.latitude - centreWaypoint.latitude;
             }
             
-            const x = effectiveOriginX + relLon * zoomLevel;
+            const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
             const y = effectiveOriginY - relLat * zoomLevel; // Flip Y axis
             
             // Validate coordinates are numbers
@@ -16115,7 +16300,7 @@ function drawCanvas() {
                 relLat = firstPointData.latitude - centreWaypoint.latitude;
             }
             
-            const x = effectiveOriginX + relLon * zoomLevel;
+            const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
             const y = effectiveOriginY - relLat * zoomLevel;
             
             if (isFinite(x) && isFinite(y)) {
@@ -16204,16 +16389,27 @@ function drawCanvas() {
             relLat = waypoint.latitude - centreWaypoint.latitude;
         }
         
-        const x = effectiveOriginX + relLon * zoomLevel;
+        const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
         const y = effectiveOriginY - relLat * zoomLevel; // Flip Y axis
         
         // Validate coordinates are numbers
         if (isNaN(x) || isNaN(y) || !isFinite(x) || !isFinite(y)) {
             return; // Skip waypoints with invalid screen coordinates
         }
+
+        const deleteHover = sectorMapWaypointDeleteActive && sectorMapDeleteHoverWaypointId && waypoint.id === sectorMapDeleteHoverWaypointId;
+        const editHover = sectorMapWaypointEditActive && sectorMapEditHoverWaypointId && waypoint.id === sectorMapEditHoverWaypointId;
         
         // Draw triangle in black (highlight CENTER/CENTRE waypoint with thicker border)
-        if (isCenterWaypointName(waypoint.name)) {
+        if (deleteHover) {
+            ctx.fillStyle = '#fff59d';
+            ctx.strokeStyle = '#c62828';
+            ctx.lineWidth = isCenterWaypointName(waypoint.name) ? 3 : 2;
+        } else if (editHover) {
+            ctx.fillStyle = '#ffe0b2';
+            ctx.strokeStyle = '#e65100';
+            ctx.lineWidth = isCenterWaypointName(waypoint.name) ? 3 : 2;
+        } else if (isCenterWaypointName(waypoint.name)) {
             ctx.fillStyle = '#000000'; // Black for CENTER/CENTRE
             ctx.strokeStyle = '#000000';
             ctx.lineWidth = 3; // Thicker border for CENTER/CENTRE
@@ -16233,13 +16429,120 @@ function drawCanvas() {
         
         // Draw waypoint name in black
         if (waypoint.name) {
-            ctx.fillStyle = '#000000';
-            ctx.font = '12px Arial';
+            ctx.fillStyle = deleteHover ? '#b71c1c' : (editHover ? '#e65100' : '#000000');
+            ctx.font = (deleteHover || editHover) ? 'bold 12px Arial' : '12px Arial';
             ctx.textAlign = 'left';
             ctx.textBaseline = 'top';
             ctx.fillText(waypoint.name, x + 10, y - 10);
         }
     });
+
+    // Distance measurements (middle-click drag; left-click label to remove)
+    sectorMapMeasurementTextBounds = [];
+    sectorMapMeasurements.forEach((measurement, index) => {
+        if (!measurement?.start || !measurement?.end) return;
+        if (measurement.start.type !== 'coord' || measurement.end.type !== 'coord') return;
+        const sLL = { lat: measurement.start.lat, lon: measurement.start.lon };
+        const eLL = { lat: measurement.end.lat, lon: measurement.end.lon };
+        if (![sLL.lat, sLL.lon, eLL.lat, eLL.lon].every(isFinite)) return;
+
+        const distance = calculateNauticalMiles(sLL.lat, sLL.lon, eLL.lat, eLL.lon);
+        let startRelLon = sLL.lon;
+        let startRelLat = sLL.lat;
+        let endRelLon = eLL.lon;
+        let endRelLat = eLL.lat;
+        if (centreWaypoint && typeof centreWaypoint.latitude === 'number' && typeof centreWaypoint.longitude === 'number') {
+            startRelLon = sLL.lon - centreWaypoint.longitude;
+            startRelLat = sLL.lat - centreWaypoint.latitude;
+            endRelLon = eLL.lon - centreWaypoint.longitude;
+            endRelLat = eLL.lat - centreWaypoint.latitude;
+        }
+        const startX = effectiveOriginX + startRelLon * zoomLevel * sectorLonScale;
+        const startY = effectiveOriginY - startRelLat * zoomLevel;
+        const endX = effectiveOriginX + endRelLon * zoomLevel * sectorLonScale;
+        const endY = effectiveOriginY - endRelLat * zoomLevel;
+        if (!isFinite(startX) || !isFinite(startY) || !isFinite(endX) || !isFinite(endY)) return;
+
+        const measurementColor = measurement.color || MEASUREMENT_COLORS[index % MEASUREMENT_COLORS.length];
+        ctx.strokeStyle = measurementColor;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(endX, endY);
+        ctx.stroke();
+
+        if (!isFinite(distance)) return;
+        ctx.fillStyle = measurementColor;
+        ctx.font = 'bold 14px Arial';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        const distanceText = `${distance.toFixed(1)}`;
+        const bearing = heading0to359(calculateBearingDegrees(sLL.lat, sLL.lon, eLL.lat, eLL.lon));
+        const bearingBack = (bearing + 180) % 360;
+        const directionText = `${formatHeadingFrom0to359(bearing)} ${formatHeadingFrom0to359(bearingBack)}`;
+        const lineHeight = 16;
+        const distanceWidth = ctx.measureText(distanceText).width;
+        const directionWidth = ctx.measureText(directionText).width;
+        const textWidth = Math.max(distanceWidth, directionWidth);
+        const blockHeight = lineHeight * 2;
+        const textX = endX + 5;
+        const textY = endY - blockHeight / 2;
+        const textRectWidth = textWidth + 8;
+        const textRectHeight = blockHeight + 4;
+        sectorMapMeasurementTextBounds.push({
+            index,
+            x: textX,
+            y: textY,
+            width: textRectWidth,
+            height: textRectHeight
+        });
+        ctx.fillText(distanceText, textX + 4, textY + 2);
+        ctx.fillText(directionText, textX + 4, textY + 2 + lineHeight);
+    });
+
+    if (sectorMapIsMeasuring && sectorMapMeasureStartLatLon && sectorMapMeasureCurrentPx) {
+        const sLL = sectorMapMeasureStartLatLon;
+        let startRelLon = sLL.lon;
+        let startRelLat = sLL.lat;
+        if (centreWaypoint && typeof centreWaypoint.latitude === 'number' && typeof centreWaypoint.longitude === 'number') {
+            startRelLon = sLL.lon - centreWaypoint.longitude;
+            startRelLat = sLL.lat - centreWaypoint.latitude;
+        }
+        const startX = effectiveOriginX + startRelLon * zoomLevel * sectorLonScale;
+        const startY = effectiveOriginY - startRelLat * zoomLevel;
+        const endX = sectorMapMeasureCurrentPx.x;
+        const endY = sectorMapMeasureCurrentPx.y;
+        updateCentreWaypoint();
+        const endLL = canvasPixelToSectorLatLon(endX, endY);
+        if (isFinite(startX) && isFinite(startY) && isFinite(endX) && isFinite(endY) &&
+            isFinite(endLL.latitude) && isFinite(endLL.longitude)) {
+            const distance = calculateNauticalMiles(sLL.lat, sLL.lon, endLL.latitude, endLL.longitude);
+            const measurementColor = sectorMapActiveMeasurementColor || MEASUREMENT_COLORS[0];
+            ctx.strokeStyle = measurementColor;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(startX, startY);
+            ctx.lineTo(endX, endY);
+            ctx.stroke();
+            if (isFinite(distance)) {
+                ctx.fillStyle = measurementColor;
+                ctx.font = 'bold 14px Arial';
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'top';
+                const distanceText = `${distance.toFixed(1)}`;
+                const bearing = heading0to359(calculateBearingDegrees(
+                    sLL.lat, sLL.lon, endLL.latitude, endLL.longitude
+                ));
+                const bearingBack = (bearing + 180) % 360;
+                const directionText = `${formatHeadingFrom0to359(bearing)} ${formatHeadingFrom0to359(bearingBack)}`;
+                const lineHeight = 16;
+                const textX = endX + 5;
+                const textY = endY - lineHeight;
+                ctx.fillText(distanceText, textX, textY);
+                ctx.fillText(directionText, textX, textY + lineHeight);
+            }
+        }
+    }
 }
 
 // Convert canvas coordinates to world coordinates
@@ -16248,6 +16551,463 @@ function canvasToWorld(canvasX, canvasY) {
         x: canvasX - originX,
         y: originY - canvasY // Flip Y axis
     };
+}
+
+function getSectorCanvasEffectiveOriginPx() {
+    if (!canvas) return { ox: 0, oy: 0 };
+    const ox0 = canvas.width / 2;
+    const oy0 = canvas.height / 2;
+    return { ox: ox0 + panX, oy: oy0 + panY };
+}
+
+function pointInTriangle(px, py, x0, y0, x1, y1, x2, y2) {
+    const sign = (ax, ay, bx, by, cx, cy) => (ax - cx) * (by - cy) - (bx - cx) * (ay - cy);
+    const d1 = sign(px, py, x0, y0, x1, y1);
+    const d2 = sign(px, py, x1, y1, x2, y2);
+    const d3 = sign(px, py, x2, y2, x0, y0);
+    const hasNeg = d1 < 0 || d2 < 0 || d3 < 0;
+    const hasPos = d1 > 0 || d2 > 0 || d3 > 0;
+    return !(hasNeg && hasPos);
+}
+
+/** Hit-test Edit Airspace map: triangle + label box (top-most waypoint wins). */
+function findSectorWaypointAtCanvasPixel(canvasX, canvasY) {
+    if (!canvas || !isFinite(canvasX) || !isFinite(canvasY)) return null;
+    updateCentreWaypoint();
+    const { ox: effectiveOriginX, oy: effectiveOriginY } = getSectorCanvasEffectiveOriginPx();
+    if (!isFinite(zoomLevel) || zoomLevel <= 0) return null;
+    const sectorLonScale = getSectorMapLonCosScale();
+
+    const labelPad = 4;
+
+    for (let i = waypoints.length - 1; i >= 0; i--) {
+        const waypoint = waypoints[i];
+        if (!waypoint || typeof waypoint.latitude !== 'number' || typeof waypoint.longitude !== 'number') continue;
+        if (!isFinite(waypoint.latitude) || !isFinite(waypoint.longitude)) continue;
+
+        let relLon = waypoint.longitude;
+        let relLat = waypoint.latitude;
+        if (centreWaypoint && isFinite(centreWaypoint.latitude) && isFinite(centreWaypoint.longitude)) {
+            relLon = waypoint.longitude - centreWaypoint.longitude;
+            relLat = waypoint.latitude - centreWaypoint.latitude;
+        }
+
+        const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
+        const y = effectiveOriginY - relLat * zoomLevel;
+        if (!isFinite(x) || !isFinite(y)) continue;
+
+        const x0 = x;
+        const y0 = y - 8;
+        const x1 = x - 6;
+        const y1 = y + 6;
+        const x2 = x + 6;
+        const y2 = y + 6;
+        if (pointInTriangle(canvasX, canvasY, x0, y0, x1, y1, x2, y2)) {
+            return waypoint;
+        }
+
+        const name = waypoint.name ? String(waypoint.name) : '';
+        if (name) {
+            let tw = Math.max(8, name.length * 7);
+            if (ctx) {
+                ctx.save();
+                ctx.font = '12px Arial';
+                tw = ctx.measureText(name).width;
+                ctx.restore();
+            }
+            const lx = x + 10;
+            const ly = y - 10;
+            if (canvasX >= lx - labelPad && canvasX <= lx + tw + labelPad &&
+                canvasY >= ly - labelPad && canvasY <= ly + 14 + labelPad) {
+                return waypoint;
+            }
+        }
+    }
+
+    return null;
+}
+
+function eventToSectorCanvasPixel(e) {
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const sx = canvas.width / rect.width;
+    const sy = canvas.height / rect.height;
+    return {
+        x: (e.clientX - rect.left) * sx,
+        y: (e.clientY - rect.top) * sy
+    };
+}
+
+function canvasPixelToSectorLatLon(canvasX, canvasY) {
+    updateCentreWaypoint();
+    const { ox, oy } = getSectorCanvasEffectiveOriginPx();
+    const sectorLonScale = getSectorMapLonCosScale();
+    const relLon = (canvasX - ox) / (zoomLevel * sectorLonScale);
+    const relLat = (oy - canvasY) / zoomLevel;
+    if (centreWaypoint && typeof centreWaypoint.latitude === 'number' && typeof centreWaypoint.longitude === 'number') {
+        return {
+            latitude: relLat + centreWaypoint.latitude,
+            longitude: relLon + centreWaypoint.longitude
+        };
+    }
+    return { latitude: relLat, longitude: relLon };
+}
+
+/** Add-waypoint map placement: DMS only + exit hint (no decimal line). */
+function formatSectorMapWaypointPlacementHint(lat, lon) {
+    if (!isFinite(lat) || !isFinite(lon)) return '—\nRight click to exit';
+    const la = decimalToDMS(lat, true);
+    const lo = decimalToDMS(lon, false);
+    const dms = `${la.degrees}° ${la.minutes}' ${la.seconds}" ${la.direction}  ${lo.degrees}° ${lo.minutes}' ${lo.seconds}" ${lo.direction}`;
+    return `${dms}\nRight click to exit`;
+}
+
+function populateAddWaypointDmsFromDecimal(latitude, longitude) {
+    const latDMS = decimalToDMS(latitude, true);
+    const lonDMS = decimalToDMS(longitude, false);
+    document.getElementById('latDegrees').value = latDMS.degrees;
+    document.getElementById('latMinutes').value = latDMS.minutes;
+    document.getElementById('latSeconds').value = latDMS.seconds;
+    document.getElementById('latDirection').value = latDMS.direction;
+    document.getElementById('lonDegrees').value = lonDMS.degrees;
+    document.getElementById('lonMinutes').value = lonDMS.minutes;
+    document.getElementById('lonSeconds').value = lonDMS.seconds;
+    document.getElementById('lonDirection').value = lonDMS.direction;
+}
+
+function hideSectorMapContextMenu() {
+    const menu = document.getElementById('sectorMapContextMenu');
+    if (menu) menu.style.display = 'none';
+}
+
+function showSectorMapContextMenu(clientX, clientY) {
+    const menu = document.getElementById('sectorMapContextMenu');
+    if (!menu) return;
+    menu.style.display = 'block';
+    const place = () => {
+        const w = menu.offsetWidth || 160;
+        const h = menu.offsetHeight || 48;
+        menu.style.left = `${Math.max(8, Math.min(clientX, window.innerWidth - w - 8))}px`;
+        menu.style.top = `${Math.max(8, Math.min(clientY, window.innerHeight - h - 8))}px`;
+    };
+    place();
+    requestAnimationFrame(place);
+}
+
+function endSectorMapWaypointPlacement() {
+    sectorMapWaypointPlacementActive = false;
+    document.removeEventListener('mousemove', onSectorMapPlacementDocMouseMove, true);
+    document.removeEventListener('keydown', onSectorMapPlacementKeydown, true);
+    document.getElementById('editSectorModal')?.removeEventListener('contextmenu', onEditSectorContextMenuWhileWaypointPlacementMode, true);
+    const hint = document.getElementById('sectorMapPlacementHint');
+    if (hint) {
+        hint.style.display = 'none';
+        hint.textContent = '';
+    }
+    if (canvas && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive) canvas.style.cursor = '';
+}
+
+function endSectorMapWaypointDeleteMode() {
+    sectorMapWaypointDeleteActive = false;
+    sectorMapDeleteHoverWaypointId = null;
+    if (sectorMapDeleteHoverRaf != null) {
+        cancelAnimationFrame(sectorMapDeleteHoverRaf);
+        sectorMapDeleteHoverRaf = null;
+    }
+    document.removeEventListener('mousemove', onSectorMapDeleteModeDocMouseMove, true);
+    document.removeEventListener('keydown', onSectorMapDeleteModeKeydown, true);
+    document.getElementById('editSectorModal')?.removeEventListener('contextmenu', onEditSectorContextMenuWhileWaypointDeleteMode, true);
+    const delHint = document.getElementById('sectorMapDeleteModeHint');
+    if (delHint) {
+        delHint.style.display = 'none';
+        delHint.textContent = '';
+    }
+    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointEditActive) canvas.style.cursor = '';
+    try { drawCanvas(); } catch (e) {}
+}
+
+function endSectorMapWaypointEditMode() {
+    sectorMapWaypointEditActive = false;
+    sectorMapEditHoverWaypointId = null;
+    if (sectorMapEditHoverRaf != null) {
+        cancelAnimationFrame(sectorMapEditHoverRaf);
+        sectorMapEditHoverRaf = null;
+    }
+    document.removeEventListener('mousemove', onSectorMapEditModeDocMouseMove, true);
+    document.removeEventListener('keydown', onSectorMapEditModeKeydown, true);
+    document.getElementById('editSectorModal')?.removeEventListener('contextmenu', onEditSectorContextMenuWhileWaypointEditMode, true);
+    const editHint = document.getElementById('sectorMapEditModeHint');
+    if (editHint) {
+        editHint.style.display = 'none';
+        editHint.textContent = '';
+    }
+    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive) canvas.style.cursor = '';
+    try { drawCanvas(); } catch (e) {}
+}
+
+function onSectorMapEditModeDocMouseMove(e) {
+    if (!sectorMapWaypointEditActive || !canvas) return;
+    const hint = document.getElementById('sectorMapEditModeHint');
+    const addWpOpen = document.getElementById('addWaypointModal')?.classList.contains('active');
+    if (hint) {
+        if (addWpOpen) {
+            hint.style.display = 'none';
+        } else {
+            hint.textContent = 'EDIT';
+            hint.style.display = 'block';
+            hint.style.left = `${e.clientX + 14}px`;
+            hint.style.top = `${e.clientY + 14}px`;
+        }
+    }
+    const px = eventToSectorCanvasPixel(e);
+    const nextId = px ? (findSectorWaypointAtCanvasPixel(px.x, px.y)?.id ?? null) : null;
+    if (nextId === sectorMapEditHoverWaypointId) return;
+    sectorMapEditHoverWaypointId = nextId;
+    if (sectorMapEditHoverRaf != null) return;
+    sectorMapEditHoverRaf = requestAnimationFrame(() => {
+        sectorMapEditHoverRaf = null;
+        if (sectorMapWaypointEditActive) {
+            try { drawCanvas(); } catch (err) {}
+        }
+    });
+}
+
+function onEditSectorContextMenuWhileWaypointEditMode(e) {
+    if (!sectorMapWaypointEditActive) return;
+    e.preventDefault();
+    e.stopPropagation();
+    endSectorMapWaypointEditMode();
+}
+
+function onSectorMapEditModeKeydown(e) {
+    if (!sectorMapWaypointEditActive) return;
+    if (e.key === 'Escape') {
+        const addWp = document.getElementById('addWaypointModal');
+        if (addWp && addWp.classList.contains('active')) return;
+        e.preventDefault();
+        endSectorMapWaypointEditMode();
+    }
+}
+
+function startSectorMapWaypointEditMode() {
+    hideSectorMapContextMenu();
+    if (!currentSectorId) {
+        alert('Please select an airspace first');
+        return;
+    }
+    endSectorMapWaypointPlacement();
+    endSectorMapWaypointDeleteMode();
+    endSectorMapWaypointEditMode();
+    sectorMapWaypointEditActive = true;
+    document.addEventListener('mousemove', onSectorMapEditModeDocMouseMove, true);
+    document.addEventListener('keydown', onSectorMapEditModeKeydown, true);
+    document.getElementById('editSectorModal')?.addEventListener('contextmenu', onEditSectorContextMenuWhileWaypointEditMode, true);
+    if (canvas) canvas.style.cursor = 'crosshair';
+    try { drawCanvas(); } catch (e) {}
+}
+
+function sectorCanvasEditModeMouseDownCapture(e) {
+    if (!sectorMapWaypointEditActive || e.button !== 0) return;
+    if (!document.getElementById('editSectorModal')?.classList.contains('active')) {
+        endSectorMapWaypointEditMode();
+        return;
+    }
+    const c = document.getElementById('sectorCanvas');
+    if (!c || e.target !== c) return;
+    const px = eventToSectorCanvasPixel(e);
+    if (!px) return;
+    const wp = findSectorWaypointAtCanvasPixel(px.x, px.y);
+    if (!wp) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    endSectorMapWaypointEditMode();
+    editWaypoint(wp.id);
+    setTimeout(() => document.getElementById('waypointName')?.focus(), 100);
+}
+
+function onSectorMapDeleteModeDocMouseMove(e) {
+    if (!sectorMapWaypointDeleteActive || !canvas) return;
+    const px = eventToSectorCanvasPixel(e);
+    const hint = document.getElementById('sectorMapDeleteModeHint');
+    const confirmOpen = document.getElementById('deleteWaypointConfirmModal')?.classList.contains('active');
+    if (hint) {
+        if (confirmOpen) {
+            hint.style.display = 'none';
+        } else {
+            hint.textContent = 'Delete';
+            hint.style.display = 'block';
+            hint.style.left = `${e.clientX + 14}px`;
+            hint.style.top = `${e.clientY + 14}px`;
+        }
+    }
+    const nextId = px ? (findSectorWaypointAtCanvasPixel(px.x, px.y)?.id ?? null) : null;
+    if (nextId === sectorMapDeleteHoverWaypointId) return;
+    sectorMapDeleteHoverWaypointId = nextId;
+    if (sectorMapDeleteHoverRaf != null) return;
+    sectorMapDeleteHoverRaf = requestAnimationFrame(() => {
+        sectorMapDeleteHoverRaf = null;
+        if (sectorMapWaypointDeleteActive) {
+            try { drawCanvas(); } catch (err) {}
+        }
+    });
+}
+
+function onEditSectorContextMenuWhileWaypointDeleteMode(e) {
+    if (!sectorMapWaypointDeleteActive) return;
+    e.preventDefault();
+    e.stopPropagation();
+    endSectorMapWaypointDeleteMode();
+}
+
+function onEditSectorContextMenuWhileWaypointPlacementMode(e) {
+    if (!sectorMapWaypointPlacementActive) return;
+    e.preventDefault();
+    e.stopPropagation();
+    endSectorMapWaypointPlacement();
+}
+
+function onSectorMapDeleteModeKeydown(e) {
+    if (!sectorMapWaypointDeleteActive) return;
+    if (e.key === 'Escape') {
+        const confirmModal = document.getElementById('deleteWaypointConfirmModal');
+        if (confirmModal && confirmModal.classList.contains('active')) {
+            e.preventDefault();
+            closeModal('deleteWaypointConfirmModal');
+            return;
+        }
+        e.preventDefault();
+        endSectorMapWaypointDeleteMode();
+    }
+}
+
+function startSectorMapWaypointDeleteMode() {
+    hideSectorMapContextMenu();
+    if (!currentSectorId) {
+        alert('Please select an airspace first');
+        return;
+    }
+    endSectorMapWaypointPlacement();
+    endSectorMapWaypointEditMode();
+    endSectorMapWaypointDeleteMode();
+    sectorMapWaypointDeleteActive = true;
+    document.addEventListener('mousemove', onSectorMapDeleteModeDocMouseMove, true);
+    document.addEventListener('keydown', onSectorMapDeleteModeKeydown, true);
+    document.getElementById('editSectorModal')?.addEventListener('contextmenu', onEditSectorContextMenuWhileWaypointDeleteMode, true);
+    if (canvas) canvas.style.cursor = 'crosshair';
+    try { drawCanvas(); } catch (e) {}
+}
+
+function openDeleteWaypointConfirmModal(waypoint) {
+    if (!waypoint || !waypoint.id) return;
+    pendingDeleteWaypointId = waypoint.id;
+    const name = waypoint.name ? String(waypoint.name) : '(unnamed)';
+    const msg = document.getElementById('deleteWaypointConfirmMessage');
+    if (msg) msg.textContent = `Do you want to delete waypoint ${name}?`;
+    openModal('deleteWaypointConfirmModal');
+}
+
+function sectorCanvasDeleteModeMouseDownCapture(e) {
+    if (!sectorMapWaypointDeleteActive || e.button !== 0) return;
+    if (!document.getElementById('editSectorModal')?.classList.contains('active')) {
+        endSectorMapWaypointDeleteMode();
+        return;
+    }
+    const c = document.getElementById('sectorCanvas');
+    if (!c || e.target !== c) return;
+    const px = eventToSectorCanvasPixel(e);
+    if (!px) return;
+    const wp = findSectorWaypointAtCanvasPixel(px.x, px.y);
+    if (!wp) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    openDeleteWaypointConfirmModal(wp);
+}
+
+function onSectorMapPlacementDocMouseMove(e) {
+    if (!sectorMapWaypointPlacementActive || !canvas) return;
+    const px = eventToSectorCanvasPixel(e);
+    const hint = document.getElementById('sectorMapPlacementHint');
+    if (!px || !hint) return;
+    const { latitude, longitude } = canvasPixelToSectorLatLon(px.x, px.y);
+    hint.textContent = formatSectorMapWaypointPlacementHint(latitude, longitude);
+    hint.style.display = 'block';
+    hint.style.left = `${e.clientX + 14}px`;
+    hint.style.top = `${e.clientY + 14}px`;
+    canvas.style.cursor = 'crosshair';
+}
+
+function onSectorMapPlacementKeydown(e) {
+    if (!sectorMapWaypointPlacementActive) return;
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        endSectorMapWaypointPlacement();
+    }
+}
+
+function startSectorMapWaypointPlacement() {
+    hideSectorMapContextMenu();
+    if (!currentSectorId) {
+        alert('Please select an airspace first');
+        return;
+    }
+    try { endSectorMapWaypointDeleteMode(); } catch (e) {}
+    try { endSectorMapWaypointEditMode(); } catch (eE) {}
+    endSectorMapWaypointPlacement();
+    sectorMapWaypointPlacementActive = true;
+    document.addEventListener('mousemove', onSectorMapPlacementDocMouseMove, true);
+    document.addEventListener('keydown', onSectorMapPlacementKeydown, true);
+    document.getElementById('editSectorModal')?.addEventListener('contextmenu', onEditSectorContextMenuWhileWaypointPlacementMode, true);
+}
+
+function sectorCanvasPlacementMouseDownCapture(e) {
+    if (!sectorMapWaypointPlacementActive || e.button !== 0) return;
+    if (!document.getElementById('editSectorModal')?.classList.contains('active')) {
+        endSectorMapWaypointPlacement();
+        return;
+    }
+    const c = document.getElementById('sectorCanvas');
+    if (!c || e.target !== c) return;
+    const px = eventToSectorCanvasPixel(e);
+    if (!px) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const { latitude, longitude } = canvasPixelToSectorLatLon(px.x, px.y);
+    if (!isFinite(latitude) || !isFinite(longitude)) {
+        alert('Could not read coordinates at this position.');
+        endSectorMapWaypointPlacement();
+        return;
+    }
+    endSectorMapWaypointPlacement();
+    document.getElementById('waypointName').value = '';
+    populateAddWaypointDmsFromDecimal(latitude, longitude);
+    delete document.getElementById('addWaypointForm').dataset.editingWaypointId;
+    document.getElementById('addWaypointTitle').textContent = 'Add Waypoint';
+    openModal('addWaypointModal');
+    setTimeout(() => document.getElementById('waypointName')?.focus(), 100);
+}
+
+function ensureSectorMapCanvasExtras() {
+    const c = document.getElementById('sectorCanvas');
+    if (!c || c.dataset.sectorMapExtrasBound === '1') return;
+    c.dataset.sectorMapExtrasBound = '1';
+    c.addEventListener('mousedown', sectorCanvasMeasurementLabelMousedownCapture, true);
+    c.addEventListener('mousedown', sectorCanvasDeleteModeMouseDownCapture, true);
+    c.addEventListener('mousedown', sectorCanvasEditModeMouseDownCapture, true);
+    c.addEventListener('mousedown', sectorCanvasPlacementMouseDownCapture, true);
+}
+
+function ensureVisualizationCanvasContextMenu() {
+    const vc = document.getElementById('visualizationCanvas');
+    if (!vc || vc.dataset.sectorMapVizContextBound === '1') return;
+    vc.dataset.sectorMapVizContextBound = '1';
+    vc.addEventListener('contextmenu', function(e) {
+        if (!document.getElementById('editSectorModal')?.classList.contains('active')) return;
+        if (sectorMapWaypointDeleteActive || sectorMapWaypointPlacementActive || sectorMapWaypointEditActive) return;
+        e.preventDefault();
+        hideSectorMapContextMenu();
+        showSectorMapContextMenu(e.clientX, e.clientY);
+    });
 }
 
 // Clean up invalid routes (remove routes with missing waypoints)
@@ -16409,6 +17169,8 @@ function loadSectorData(sectorId) {
         
         // Clean up invalid routes
         cleanupInvalidRoutes();
+
+        try { clearSectorMapMeasurements(); } catch (eClr) {}
         
         document.getElementById('editSectorTitle').textContent = `Edit Airspace: ${sector.name}`;
         
@@ -16416,19 +17178,18 @@ function loadSectorData(sectorId) {
         renderWaypointsList();
         renderRoutesList();
         renderBoundariesList();
-        
-        // Safe auto-fit and draw
+
+        // Preserve user pan/zoom when switching airspace; use Center to fit.
         try {
-            autoFitZoom();
             drawCanvas();
         } catch (error) {
             console.error('Error loading sector data:', error);
-            // Reset to safe state
             zoomLevel = 1.0;
             panX = 0;
             panY = 0;
             drawCanvas();
         }
+        refreshEditSectorBaseline();
     }
 }
 
@@ -16633,19 +17394,7 @@ function editWaypoint(waypointId) {
     
     // Populate form with waypoint data
     document.getElementById('waypointName').value = waypoint.name;
-    
-    const latDMS = decimalToDMS(waypoint.latitude, true);
-    const lonDMS = decimalToDMS(waypoint.longitude, false);
-    
-    document.getElementById('latDegrees').value = latDMS.degrees;
-    document.getElementById('latMinutes').value = latDMS.minutes;
-    document.getElementById('latSeconds').value = latDMS.seconds;
-    document.getElementById('latDirection').value = latDMS.direction;
-    
-    document.getElementById('lonDegrees').value = lonDMS.degrees;
-    document.getElementById('lonMinutes').value = lonDMS.minutes;
-    document.getElementById('lonSeconds').value = lonDMS.seconds;
-    document.getElementById('lonDirection').value = lonDMS.direction;
+    populateAddWaypointDmsFromDecimal(waypoint.latitude, waypoint.longitude);
     
     // Store waypoint ID for editing
     document.getElementById('addWaypointForm').dataset.editingWaypointId = waypointId;
@@ -16860,17 +17609,11 @@ function deleteWaypoint(waypointId) {
     renderWaypointsList();
     renderRoutesList();
     renderBoundariesList();
-    
-    // Safe auto-fit and draw
+
     try {
-        autoFitZoom();
         drawCanvas();
     } catch (error) {
         console.error('Error deleting waypoint:', error);
-        // Reset to safe state
-        zoomLevel = 1.0;
-        panX = 0;
-        panY = 0;
         drawCanvas();
     }
 }
@@ -17096,102 +17839,167 @@ function deleteBoundary(boundaryId) {
     if (s && confirm('Delete this ATC sector?')) deleteAtcSectorById(s.id);
 }
 
-// Save sector data
-function saveSectorData() {
+function refreshEditSectorBaseline() {
     if (!currentSectorId) {
-        alert('Please select a sector first');
+        editSectorBaselineJson = null;
         return;
     }
-    
+    const sectors = getSectors();
+    const sectorMeta = sectors.find(s => s && String(s.id) === String(currentSectorId));
+    const name = sectorMeta ? String(sectorMeta.name || '') : '';
+    const description = sectorMeta ? String(sectorMeta.description != null ? sectorMeta.description : '') : '';
+    try {
+        editSectorBaselineJson = JSON.stringify({
+            id: String(currentSectorId),
+            name,
+            description,
+            waypoints: JSON.parse(JSON.stringify(waypoints)),
+            routes: JSON.parse(JSON.stringify(routes)),
+            atcSectors: JSON.parse(JSON.stringify(atcSectors)),
+            airports: JSON.parse(JSON.stringify(currentSectorAirports || []))
+        });
+    } catch (e) {
+        editSectorBaselineJson = null;
+    }
+}
+
+function isEditSectorDirty() {
+    if (!currentSectorId || editSectorBaselineJson == null) return false;
+    const sectors = getSectors();
+    const sectorMeta = sectors.find(s => s && String(s.id) === String(currentSectorId));
+    const name = sectorMeta ? String(sectorMeta.name || '') : '';
+    const description = sectorMeta ? String(sectorMeta.description != null ? sectorMeta.description : '') : '';
+    let cur;
+    try {
+        cur = JSON.stringify({
+            id: String(currentSectorId),
+            name,
+            description,
+            waypoints: JSON.parse(JSON.stringify(waypoints)),
+            routes: JSON.parse(JSON.stringify(routes)),
+            atcSectors: JSON.parse(JSON.stringify(atcSectors)),
+            airports: JSON.parse(JSON.stringify(currentSectorAirports || []))
+        });
+    } catch (e) {
+        return true;
+    }
+    return cur !== editSectorBaselineJson;
+}
+
+function tryCloseEditSectorModal() {
+    if (!isEditSectorDirty()) {
+        closeModal('editSectorModal');
+        editSectorBaselineJson = null;
+        return;
+    }
+    openModal('editSectorUnsavedChangesModal');
+}
+
+// Save sector data
+function saveSectorData(options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const suppressSuccessAlert = !!opts.suppressSuccessAlert;
+    if (!currentSectorId) {
+        alert('Please select a sector first');
+        return false;
+    }
+
     // Clean up invalid routes before saving
     cleanupInvalidRoutes();
-    
+
     // Filter out invalid waypoints before saving
-    const validWaypoints = waypoints.filter(wp => 
-        wp && 
-        typeof wp.latitude === 'number' && 
+    const validWaypoints = waypoints.filter(wp =>
+        wp &&
+        typeof wp.latitude === 'number' &&
         typeof wp.longitude === 'number' &&
-        !isNaN(wp.latitude) && 
+        !isNaN(wp.latitude) &&
         !isNaN(wp.longitude) &&
-        isFinite(wp.latitude) && 
+        isFinite(wp.latitude) &&
         isFinite(wp.longitude) &&
-        wp.name && 
+        wp.name &&
         typeof wp.name === 'string'
     );
-    
+
     // Filter out invalid routes before saving
-    const validRoutes = routes.filter(route => 
-        route && 
-        route.name && 
+    const validRoutes = routes.filter(route =>
+        route &&
+        route.name &&
         Array.isArray(route.waypointIds) &&
         route.waypointIds.length >= 2
     );
-    
+
     const sectors = getSectors();
     const sectorIndex = sectors.findIndex(s => s.id === currentSectorId);
-    
-    if (sectorIndex !== -1) {
-        const validAtcSectors = atcSectors.filter(s =>
-            s &&
-            (s.name || '').toString().trim() &&
-            s.boundary &&
-            Array.isArray(s.boundary.points) &&
-            s.boundary.points.length >= 2 &&
-            s.boundary.points.every(point =>
-                point &&
-                typeof point.latitude === 'number' &&
-                typeof point.longitude === 'number' &&
-                isFinite(point.latitude) &&
-                isFinite(point.longitude)
-            ) &&
-            s.verticalLimits &&
-            Number.isFinite(s.verticalLimits.topFl) &&
-            Number.isFinite(s.verticalLimits.bottomFl) &&
-            Number.isFinite(s.verticalLimits.transitionFl)
-        ).map(s => ({
-            id: s.id,
-            name: (s.name || '').toString().trim(),
-            boundary: {
-                id: s.boundary.id || newSectorEntityId('bd'),
-                points: JSON.parse(JSON.stringify(s.boundary.points))
-            },
-            verticalLimits: {
-                topFl: s.verticalLimits.topFl,
-                bottomFl: s.verticalLimits.bottomFl,
-                transitionFl: s.verticalLimits.transitionFl
-            }
-        }));
 
-        sectors[sectorIndex].waypoints = JSON.parse(JSON.stringify(validWaypoints));
-        sectors[sectorIndex].routes = JSON.parse(JSON.stringify(validRoutes));
-        sectors[sectorIndex].atcSectors = JSON.parse(JSON.stringify(validAtcSectors));
-        delete sectors[sectorIndex].boundaries;
-        delete sectors[sectorIndex].verticalLimits;
-        if (validAtcSectors[0] && validAtcSectors[0].verticalLimits) {
-            currentSectorVerticalLimits = { ...validAtcSectors[0].verticalLimits };
-        } else {
-            currentSectorVerticalLimits = null;
-        }
-        if (Array.isArray(currentSectorAirports) && currentSectorAirports.length) {
-            sectors[sectorIndex].airports = JSON.parse(JSON.stringify(currentSectorAirports));
-        } else {
-            delete sectors[sectorIndex].airports;
-        }
-        saveSectors(sectors);
-        
-        waypoints = validWaypoints;
-        routes = validRoutes;
-        atcSectors = JSON.parse(JSON.stringify(validAtcSectors));
-        syncBoundariesFromAtcSectors();
-        
-        alert(`Airspace "${sectors[sectorIndex].name}" data saved successfully!\n\nWaypoints: ${validWaypoints.length}\nRoutes: ${validRoutes.length}\nATC Sectors: ${validAtcSectors.length}`);
-        
-        // Refresh display
-        renderWaypointsList();
-        renderRoutesList();
-        renderBoundariesList();
-        try { drawCanvas(); } catch (e) {}
+    if (sectorIndex === -1) {
+        alert('Could not find airspace to save.');
+        return false;
     }
+
+    const validAtcSectors = atcSectors.filter(s =>
+        s &&
+        (s.name || '').toString().trim() &&
+        s.boundary &&
+        Array.isArray(s.boundary.points) &&
+        s.boundary.points.length >= 2 &&
+        s.boundary.points.every(point =>
+            point &&
+            typeof point.latitude === 'number' &&
+            typeof point.longitude === 'number' &&
+            isFinite(point.latitude) &&
+            isFinite(point.longitude)
+        ) &&
+        s.verticalLimits &&
+        Number.isFinite(s.verticalLimits.topFl) &&
+        Number.isFinite(s.verticalLimits.bottomFl) &&
+        Number.isFinite(s.verticalLimits.transitionFl)
+    ).map(s => ({
+        id: s.id,
+        name: (s.name || '').toString().trim(),
+        boundary: {
+            id: s.boundary.id || newSectorEntityId('bd'),
+            points: JSON.parse(JSON.stringify(s.boundary.points))
+        },
+        verticalLimits: {
+            topFl: s.verticalLimits.topFl,
+            bottomFl: s.verticalLimits.bottomFl,
+            transitionFl: s.verticalLimits.transitionFl
+        }
+    }));
+
+    sectors[sectorIndex].waypoints = JSON.parse(JSON.stringify(validWaypoints));
+    sectors[sectorIndex].routes = JSON.parse(JSON.stringify(validRoutes));
+    sectors[sectorIndex].atcSectors = JSON.parse(JSON.stringify(validAtcSectors));
+    delete sectors[sectorIndex].boundaries;
+    delete sectors[sectorIndex].verticalLimits;
+    if (validAtcSectors[0] && validAtcSectors[0].verticalLimits) {
+        currentSectorVerticalLimits = { ...validAtcSectors[0].verticalLimits };
+    } else {
+        currentSectorVerticalLimits = null;
+    }
+    if (Array.isArray(currentSectorAirports) && currentSectorAirports.length) {
+        sectors[sectorIndex].airports = JSON.parse(JSON.stringify(currentSectorAirports));
+    } else {
+        delete sectors[sectorIndex].airports;
+    }
+    saveSectors(sectors);
+
+    waypoints = validWaypoints;
+    routes = validRoutes;
+    atcSectors = JSON.parse(JSON.stringify(validAtcSectors));
+    syncBoundariesFromAtcSectors();
+
+    if (!suppressSuccessAlert) {
+        alert(`Airspace "${sectors[sectorIndex].name}" data saved successfully!\n\nWaypoints: ${validWaypoints.length}\nRoutes: ${validRoutes.length}\nATC Sectors: ${validAtcSectors.length}`);
+    }
+
+    renderWaypointsList();
+    renderRoutesList();
+    renderBoundariesList();
+    try { drawCanvas(); } catch (e) {}
+
+    refreshEditSectorBaseline();
+    return true;
 }
 
 function sectorLatLonToCanvas(lat, lon, effectiveOriginX, effectiveOriginY) {
@@ -17202,7 +18010,8 @@ function sectorLatLonToCanvas(lat, lon, effectiveOriginX, effectiveOriginY) {
         relLon = lon - centreWaypoint.longitude;
         relLat = lat - centreWaypoint.latitude;
     }
-    const x = effectiveOriginX + relLon * zoomLevel;
+    const sectorLonScale = getSectorMapLonCosScale();
+    const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
     const y = effectiveOriginY - relLat * zoomLevel;
     if (!isFinite(x) || !isFinite(y)) return null;
     return { x, y };
@@ -17874,7 +18683,20 @@ document.addEventListener('DOMContentLoaded', async function() {
     document.getElementById('closeCreateSectorBtn')?.addEventListener('click', () => closeModal('createSectorPopup'));
     document.getElementById('closeDeleteExercisesBtn')?.addEventListener('click', () => closeModal('deleteExercisesModal'));
     document.getElementById('closeDeleteSectorsBtn')?.addEventListener('click', () => closeModal('deleteSectorsModal'));
-    document.getElementById('closeEditSectorBtn')?.addEventListener('click', () => closeModal('editSectorModal'));
+    document.getElementById('closeEditSectorBtn')?.addEventListener('click', () => tryCloseEditSectorModal());
+    document.getElementById('closeEditSectorUnsavedChangesBtn')?.addEventListener('click', () => closeModal('editSectorUnsavedChangesModal'));
+    document.getElementById('editSectorUnsavedSaveBtn')?.addEventListener('click', () => {
+        if (saveSectorData({ suppressSuccessAlert: false })) {
+            closeModal('editSectorUnsavedChangesModal');
+            closeModal('editSectorModal');
+            editSectorBaselineJson = null;
+        }
+    });
+    document.getElementById('editSectorUnsavedDiscardBtn')?.addEventListener('click', () => {
+        closeModal('editSectorUnsavedChangesModal');
+        closeModal('editSectorModal');
+        editSectorBaselineJson = null;
+    });
     document.getElementById('closeEditExerciseBtn')?.addEventListener('click', () => closeModal('editExerciseModal'));
     document.getElementById('closeAddFlightBtn')?.addEventListener('click', () => closeModal('addFlightModal'));
     document.getElementById('closeAddMultipleFlightsBtn')?.addEventListener('click', () => closeModal('addMultipleFlightsModal'));
@@ -17920,7 +18742,6 @@ document.addEventListener('DOMContentLoaded', async function() {
 
     // Settings: Edit Aircraft database
     document.getElementById('editAircraftDbBtn')?.addEventListener('click', function() {
-        closeModal('settingsModal');
         openEditAircraftDbModal();
         setTimeout(() => updateAircraftDbEditorForSelectedType(), 0);
     });
@@ -18054,7 +18875,6 @@ document.addEventListener('DOMContentLoaded', async function() {
     const settingsPasswordModal = document.getElementById('settingsPasswordModal');
     const deleteExercisesModal = document.getElementById('deleteExercisesModal');
     const deleteSectorsModal = document.getElementById('deleteSectorsModal');
-    const editSectorModal = document.getElementById('editSectorModal');
     const editExerciseModal = document.getElementById('editExerciseModal');
     const editAircraftDbModal = document.getElementById('editAircraftDbModal');
     const verticalLimitsModal = document.getElementById('verticalLimitsModal');
@@ -18082,7 +18902,8 @@ document.addEventListener('DOMContentLoaded', async function() {
     const flightStatusColorsModal = document.getElementById('flightStatusColorsModal');
     const runTypeModal = document.getElementById('runTypeModal');
     // Click outside to close (exclude simulationModal so running simulation does not close on backdrop click)
-    const modalsWithBackdropClose = [settingsModal, settingsPasswordModal, selectExerciseModal, createExercisePopup, createSectorPopup, deleteExercisesModal, deleteSectorsModal, editSectorModal, editExerciseModal, editAircraftDbModal, verticalLimitsModal, airportsModal, addRunwayModal, addApproachModal, addFlightModal, addMultipleFlightsModal, addWaypointModal, addRouteModal, addMultipleWaypointsModal, addMultipleRoutesModal, atcSectorsModal, duplicateAirspaceModal, joinSessionAssignModal, simulationSettingsModal, simulationDebugLogModal, stopSimulationConfirmModal, simulationLabelEditorModal, simulationLabelAuthModal, loadSimSettingsPresetsModal, saveSimSettingsPresetModal, stcaParametersModal, flightStatusColorsModal, runTypeModal];
+    // editSectorModal excluded: close only via X (with unsaved prompt when dirty)
+    const modalsWithBackdropClose = [settingsModal, settingsPasswordModal, selectExerciseModal, createExercisePopup, createSectorPopup, deleteExercisesModal, deleteSectorsModal, editExerciseModal, editAircraftDbModal, verticalLimitsModal, airportsModal, addRunwayModal, addApproachModal, addFlightModal, addMultipleFlightsModal, addWaypointModal, addRouteModal, addMultipleWaypointsModal, addMultipleRoutesModal, atcSectorsModal, duplicateAirspaceModal, joinSessionAssignModal, simulationSettingsModal, simulationDebugLogModal, stopSimulationConfirmModal, simulationLabelEditorModal, simulationLabelAuthModal, loadSimSettingsPresetsModal, saveSimSettingsPresetModal, stcaParametersModal, flightStatusColorsModal, runTypeModal];
     modalsWithBackdropClose.forEach(modal => {
         if (modal) {
             modal.addEventListener('click', function(e) {
@@ -18175,7 +18996,6 @@ document.addEventListener('DOMContentLoaded', async function() {
 
     // Create Airspace button handler (in Settings modal)
     document.getElementById('createSectorBtn')?.addEventListener('click', function() {
-        closeModal('settingsModal');
         openModal('createSectorPopup');
     });
 
@@ -18187,7 +19007,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         const description = document.getElementById('sectorDescription').value.trim();
         
         if (!name) {
-            alert('Please enter a sector name');
+            alert('Please enter an airspace name');
             return;
         }
 
@@ -18204,37 +19024,45 @@ document.addEventListener('DOMContentLoaded', async function() {
         sectors.push(newSector);
         saveSectors(sectors);
 
-        // Reset form
         document.getElementById('createSectorForm').reset();
         closeModal('createSectorPopup');
-        
-        alert(`Sector "${name}" created successfully!`);
+
+        waypoints = [];
+        routes = [];
+        boundaries = [];
+        currentSectorId = null;
+        populateSectorSelectForEdit();
+        openModal('editSectorModal');
+        setTimeout(() => {
+            initCanvas();
+            const sel = document.getElementById('sectorSelectForEdit');
+            if (sel && newSector.id) {
+                sel.value = newSector.id;
+                sel.dispatchEvent(new Event('change'));
+            }
+        }, 100);
     });
 
     // Create Exercise button handler (in Settings modal)
     document.getElementById('createExerciseBtn')?.addEventListener('click', function() {
-        closeModal('settingsModal');
         populateSectorSelect();
         openModal('createExercisePopup');
     });
 
     // Delete Exercises button handler (in Settings modal)
     document.getElementById('deleteExercisesBtn')?.addEventListener('click', function() {
-        closeModal('settingsModal');
         renderDeleteExercisesList();
         openModal('deleteExercisesModal');
     });
 
     // Delete Sector button handler (in Settings modal)
     document.getElementById('deleteSectorBtn')?.addEventListener('click', function() {
-        closeModal('settingsModal');
         renderDeleteSectorsList();
         openModal('deleteSectorsModal');
     });
 
     // Edit Exercise button handler
     document.getElementById('editExerciseBtn')?.addEventListener('click', function() {
-        closeModal('settingsModal');
         openEditExerciseModal();
     });
 
@@ -18385,7 +19213,6 @@ document.addEventListener('DOMContentLoaded', async function() {
 
     // Edit Airspace button handler (in Settings modal)
     document.getElementById('editSectorBtn')?.addEventListener('click', function() {
-        closeModal('settingsModal');
         populateSectorSelectForEdit();
         waypoints = [];
         routes = [];
@@ -18441,6 +19268,7 @@ document.addEventListener('DOMContentLoaded', async function() {
             routes = [];
             boundaries = [];
             currentSectorId = null;
+            editSectorBaselineJson = null;
             currentSectorVerticalLimits = null;
             currentSectorAirports = [];
             expandedSectorAirportIds = new Set();
@@ -18457,12 +19285,49 @@ document.addEventListener('DOMContentLoaded', async function() {
             alert('Please select a sector first');
             return;
         }
-        
+        try { endSectorMapWaypointPlacement(); } catch (e) {}
+        try { endSectorMapWaypointDeleteMode(); } catch (e2) {}
+        try { endSectorMapWaypointEditMode(); } catch (e3) {}
+        hideSectorMapContextMenu();
+
         // Reset form and clear editing flag
         document.getElementById('addWaypointForm').reset();
         delete document.getElementById('addWaypointForm').dataset.editingWaypointId;
         document.getElementById('addWaypointTitle').textContent = 'Add Waypoint';
         openModal('addWaypointModal');
+    });
+
+    document.getElementById('sectorMapContextAddWaypointBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        startSectorMapWaypointPlacement();
+    });
+    document.getElementById('sectorMapContextDeleteWaypointBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        startSectorMapWaypointDeleteMode();
+    });
+    document.getElementById('sectorMapContextEditWaypointBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        startSectorMapWaypointEditMode();
+    });
+
+    document.getElementById('deleteWaypointConfirmDeleteBtn')?.addEventListener('click', function() {
+        const id = pendingDeleteWaypointId;
+        if (id) deleteWaypoint(id);
+        sectorMapDeleteHoverWaypointId = null;
+        closeModal('deleteWaypointConfirmModal');
+    });
+    document.getElementById('deleteWaypointConfirmCancelBtn')?.addEventListener('click', function() {
+        closeModal('deleteWaypointConfirmModal');
+    });
+    document.getElementById('closeDeleteWaypointConfirmBtn')?.addEventListener('click', function() {
+        closeModal('deleteWaypointConfirmModal');
+    });
+
+    document.addEventListener('click', function(e) {
+        const menu = document.getElementById('sectorMapContextMenu');
+        if (!menu || menu.style.display === 'none') return;
+        if (menu.contains(e.target)) return;
+        hideSectorMapContextMenu();
     });
 
     // Add Multiple Waypoints button handler
@@ -18571,16 +19436,10 @@ document.addEventListener('DOMContentLoaded', async function() {
             // Refresh display only if we have valid waypoints
             if (waypointsToAdd.length > 0) {
                 renderWaypointsList();
-                // Safe auto-fit and draw
                 try {
-                    autoFitZoom();
                     drawCanvas();
                 } catch (error) {
                     console.error('Error updating map:', error);
-                    // Reset to safe state
-                    zoomLevel = 1.0;
-                    panX = 0;
-                    panY = 0;
                     drawCanvas();
                 }
             }
@@ -18694,9 +19553,8 @@ document.addEventListener('DOMContentLoaded', async function() {
         }
         
         renderWaypointsList();
-        autoFitZoom(); // Auto-fit after adding/editing waypoint
         drawCanvas();
-        
+
         document.getElementById('addWaypointForm').reset();
         delete document.getElementById('addWaypointForm').dataset.editingWaypointId;
         document.getElementById('addWaypointTitle').textContent = 'Add Waypoint';
@@ -19211,14 +20069,15 @@ document.addEventListener('DOMContentLoaded', async function() {
         const centerY = canvas.height / 2;
         
         // Calculate world coordinates at center before zoom
-        const worldX = (centerX - originX - panX) / zoomLevel;
+        const sectorLonScale = getSectorMapLonCosScale();
+        const worldX = (centerX - originX - panX) / (zoomLevel * sectorLonScale);
         const worldY = -(centerY - originY - panY) / zoomLevel;
         
         zoomLevel *= 1.2;
         if (zoomLevel > 10000) zoomLevel = 10000;
         
         // Adjust pan to keep center point fixed
-        panX = centerX - originX - worldX * zoomLevel;
+        panX = centerX - originX - worldX * zoomLevel * sectorLonScale;
         panY = centerY - originY + worldY * zoomLevel;
         
         drawCanvas();
@@ -19229,14 +20088,15 @@ document.addEventListener('DOMContentLoaded', async function() {
         const centerY = canvas.height / 2;
         
         // Calculate world coordinates at center before zoom
-        const worldX = (centerX - originX - panX) / zoomLevel;
+        const sectorLonScale = getSectorMapLonCosScale();
+        const worldX = (centerX - originX - panX) / (zoomLevel * sectorLonScale);
         const worldY = -(centerY - originY - panY) / zoomLevel;
         
         zoomLevel /= 1.2;
         if (zoomLevel < 0.1) zoomLevel = 0.1;
         
         // Adjust pan to keep center point fixed
-        panX = centerX - originX - worldX * zoomLevel;
+        panX = centerX - originX - worldX * zoomLevel * sectorLonScale;
         panY = centerY - originY + worldY * zoomLevel;
         
         drawCanvas();
@@ -19260,10 +20120,11 @@ document.addEventListener('DOMContentLoaded', async function() {
         if (document.getElementById('editSectorModal')?.classList.contains('active')) {
             setTimeout(() => {
                 const container = document.getElementById('visualizationCanvas');
-                canvas.width = container.clientWidth;
-                canvas.height = container.height;
-                autoFitZoom();
-                drawCanvas();
+                if (container && canvas) {
+                    canvas.width = container.clientWidth;
+                    canvas.height = container.clientHeight;
+                    drawCanvas();
+                }
             }, 100);
         }
     });

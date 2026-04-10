@@ -654,7 +654,7 @@
                         <div class="zoom-controls">
                             <button class="btn-zoom" id="zoomInBtn" title="Zoom In">+</button>
                             <button class="btn-zoom" id="zoomOutBtn" title="Zoom Out">−</button>
-                            <button class="btn-zoom" id="resetZoomBtn" title="Reset Zoom">⌂</button>
+                            <button class="btn-zoom" id="resetZoomBtn" type="button" title="Center map on airspace (fit zoom and pan)">⌂</button>
                             <button class="btn-zoom" id="toggleGridBtn" title="Toggle Grid">#</button>
                         </div>
                     </div>
@@ -689,6 +689,23 @@
                             <div id="boundariesContainer"></div>
                         </div>
                     </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Unsaved changes when closing Edit Airspace -->
+    <div id="editSectorUnsavedChangesModal" class="modal">
+        <div class="modal-content modal-small">
+            <div class="modal-header">
+                <h2>Unsaved changes</h2>
+                <button type="button" class="modal-close" id="closeEditSectorUnsavedChangesBtn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p style="margin-bottom: 1rem; color: rgba(245, 247, 250, 0.9);">You have unsaved work. Would you like to save?</p>
+                <div class="form-actions" style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
+                    <button type="button" class="btn btn-success" id="editSectorUnsavedSaveBtn">Save</button>
+                    <button type="button" class="btn btn-danger" id="editSectorUnsavedDiscardBtn">Exit without saving</button>
                 </div>
             </div>
         </div>
@@ -1935,12 +1952,12 @@
             <div class="modal-body">
                 <form id="createSectorForm">
                     <div class="form-group">
-                        <label for="sectorName">Sector Name:</label>
-                        <input type="text" id="sectorName" class="form-input" placeholder="Enter sector name" required>
+                        <label for="sectorName">Airspace Name:</label>
+                        <input type="text" id="sectorName" class="form-input" placeholder="Enter airspace name" required>
                     </div>
                     <div class="form-group">
                         <label for="sectorDescription">Description (optional):</label>
-                        <textarea id="sectorDescription" class="form-textarea" placeholder="Enter sector description" rows="3"></textarea>
+                        <textarea id="sectorDescription" class="form-textarea" placeholder="Enter airspace description" rows="3"></textarea>
                     </div>
                     <div class="form-actions">
                         <button type="submit" class="btn btn-success">Create Airspace</button>
@@ -1950,6 +1967,33 @@
             </div>
         </div>
     </div>
+
+    <!-- Edit Airspace map: custom context menu + placement hint (controlled by main.js) -->
+    <div id="sectorMapContextMenu" class="sector-map-context-menu" style="display: none;" role="menu">
+        <button type="button" id="sectorMapContextAddWaypointBtn" class="sector-map-context-menu-item">Add Waypoint</button>
+        <button type="button" id="sectorMapContextDeleteWaypointBtn" class="sector-map-context-menu-item">Delete Waypoint</button>
+        <button type="button" id="sectorMapContextEditWaypointBtn" class="sector-map-context-menu-item">Edit Waypoint</button>
+    </div>
+
+    <!-- Edit Airspace: confirm map delete waypoint -->
+    <div id="deleteWaypointConfirmModal" class="modal">
+        <div class="modal-content modal-small">
+            <div class="modal-header">
+                <h2>Delete waypoint</h2>
+                <button type="button" class="modal-close" id="closeDeleteWaypointConfirmBtn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p id="deleteWaypointConfirmMessage" style="margin-bottom: 1rem; color: rgba(245, 247, 250, 0.9);"></p>
+                <div class="form-actions" style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
+                    <button type="button" class="btn btn-danger" id="deleteWaypointConfirmDeleteBtn">DELETE</button>
+                    <button type="button" class="btn btn-success" id="deleteWaypointConfirmCancelBtn">Cancel</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div id="sectorMapPlacementHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
+    <div id="sectorMapDeleteModeHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
+    <div id="sectorMapEditModeHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
 
     <script src="{{ url_for('static', filename='js/tts/alphabet.js') }}"></script>
     <script src="{{ url_for('static', filename='js/tts/airlines.js') }}"></script>
