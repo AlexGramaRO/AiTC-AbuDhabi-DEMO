@@ -15,6 +15,7 @@
         <li><a href="#overview">1. Overview</a></li>
         <li><a href="#start-screen">2. Home &amp; entry</a></li>
         <li><a href="#settings">3. Settings hub</a></li>
+        <li><a href="#settings-reference">3a. Settings — every button &amp; mouse action</a></li>
         <li><a href="#sectors-exercises">4. Airspace &amp; exercises</a></li>
         <li><a href="#aircraft-db">5. Aircraft database</a></li>
         <li><a href="#run-workflow">6. Starting a simulation</a></li>
@@ -50,23 +51,176 @@
         </div>
         <ul>
           <li><strong>Start Simulation</strong> — Opens exercise selection, then the <strong>Run type</strong> choice (Host / Join / Single user).</li>
-          <li><strong>Settings</strong> — Opens a password gate, then the Settings modal for airspace, exercise, and aircraft tools.</li>
+          <li><strong>Settings</strong> — Opens the Settings modal for airspace, exercise, and aircraft tools.</li>
         </ul>
       </section>
 
       <section id="settings">
         <h2>3. Settings hub</h2>
-        <p>After entering the configured password, you see buttons grouped as:</p>
+        <p>The modal shows buttons grouped as:</p>
         <ul>
-          <li><strong>Create / Edit / Delete Airspace</strong> — Sector geometry, waypoints, routes, map layers.</li>
-          <li><strong>Create / Edit / Delete Exercise</strong> — Links an exercise to a sector and defines traffic.</li>
+          <li><strong>Create Airspace, Edit Airspace, Delete Sector</strong> — Sector geometry, waypoints, routes, map layers.</li>
+          <li><strong>Create Exercise, Edit Exercise, Delete Exercise</strong> — Links an exercise to a sector and defines traffic.</li>
           <li><strong>Edit Aircraft database</strong> — Overrides performance data; optional <strong>Turn Radius</strong> editor.</li>
         </ul>
         <p>Your changes are saved in the application and are available the next time you open Settings or start a run.</p>
       </section>
 
+      <section id="settings-reference">
+        <h2>3a. Settings — every screen, button, and mouse action</h2>
+        <p>All interactions below use the <strong>primary (left) mouse button</strong> for normal clicks unless stated otherwise. Modals close with the <strong>×</strong> in the header where present. <strong>Create Flows</strong> and <strong>Load Flows</strong> in Edit Exercise are omitted here as requested.</p>
+
+        <h3>3a.1 Main Settings modal</h3>
+        <div class="manual-table-wrap">
+          <table class="manual-table">
+            <thead><tr><th>Control</th><th>Action</th><th>Mouse</th></tr></thead>
+            <tbody>
+              <tr><td><strong>×</strong> (close)</td><td>Close Settings.</td><td>Left-click.</td></tr>
+              <tr><td><strong>Create Airspace</strong></td><td>Open Create Airspace form.</td><td>Left-click.</td></tr>
+              <tr><td><strong>Edit Airspace</strong></td><td>Open full-screen Edit Airspace (sector editor).</td><td>Left-click.</td></tr>
+              <tr><td><strong>Delete Sector</strong></td><td>Open list of airspaces; each row has <strong>Delete</strong> (confirm dialog).</td><td>Left-click button; then left-click row <strong>Delete</strong>.</td></tr>
+              <tr><td><strong>Edit Aircraft database</strong></td><td>Open aircraft DB editor (see 3a.8).</td><td>Left-click.</td></tr>
+              <tr><td><strong>Create Exercise</strong></td><td>Open Create Exercise form.</td><td>Left-click.</td></tr>
+              <tr><td><strong>Edit Exercise</strong></td><td>Open full-screen Edit Exercise (see 3a.7).</td><td>Left-click.</td></tr>
+              <tr><td><strong>Delete Exercise</strong></td><td>Open list of exercises; each row has <strong>Delete</strong> (confirm dialog).</td><td>Left-click button; then left-click row <strong>Delete</strong>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>3a.2 Create Airspace</h3>
+        <ul>
+          <li><strong>×</strong> / <strong>Cancel</strong> — close without creating (left-click).</li>
+          <li><strong>Create Airspace</strong> (submit) — validates name and creates the airspace (left-click).</li>
+          <li>Form fields are filled with the keyboard; no special mouse behaviour.</li>
+        </ul>
+
+        <h3>3a.3 Delete Sector (list modal)</h3>
+        <ul>
+          <li><strong>×</strong> — close (left-click).</li>
+          <li>Per airspace row: <strong>Delete</strong> — confirmation, then removes sector and all linked exercises (left-click).</li>
+        </ul>
+
+        <h3>3a.4 Create Exercise</h3>
+        <ul>
+          <li><strong>×</strong> / <strong>Cancel</strong> — close (left-click).</li>
+          <li><strong>Create Exercise</strong> (submit) — saves new exercise (left-click).</li>
+          <li><strong>Airspace</strong> dropdown — left-click to open; choose sector with left-click.</li>
+        </ul>
+
+        <h3>3a.5 Delete Exercise (list modal)</h3>
+        <ul>
+          <li><strong>×</strong> — close (left-click).</li>
+          <li>Per exercise row: <strong>Delete</strong> — confirm, then removes that exercise only (left-click).</li>
+        </ul>
+
+        <h3>3a.6 Edit Airspace (full-screen sector editor)</h3>
+        <h4>Top strip — buttons (all left-click)</h4>
+        <ul>
+          <li><strong>Airspace</strong> dropdown — select which sector you are editing.</li>
+          <li><strong>Add Waypoint</strong> — opens add-waypoint modal (coordinates can be typed or taken from map placement flows).</li>
+          <li><strong>Add Multiple Waypoints</strong> — bulk import dialog.</li>
+          <li><strong>Add Route</strong> — opens add-route dialog.</li>
+          <li><strong>Add Multiple Routes</strong> — bulk routes import.</li>
+          <li><strong>ATC Sectors</strong> — opens ATC sectors manager (boundaries + vertical limits per sector).</li>
+          <li><strong>Add Airports</strong> — opens airports / runways / approaches editor.</li>
+          <li><strong>Save Airspace</strong> — persists current sector data.</li>
+          <li><strong>Duplicate Airspace</strong> — opens name dialog; <strong>Create</strong> / <strong>Cancel</strong> are left-click.</li>
+          <li><strong>BG opacity</strong> slider — drag with left mouse to change stacked map-background opacity.</li>
+          <li><strong>+ / −</strong> zoom buttons — zoom in/out (left-click).</li>
+          <li><strong>Reset view</strong> (toolbar, house icon) — fit/center map on the airspace (left-click).</li>
+          <li><strong>#</strong> — toggle grid overlay (left-click).</li>
+        </ul>
+        <h4>Map area (<code>sectorCanvas</code>)</h4>
+        <ul>
+          <li><strong>Pan:</strong> <strong>Left-drag</strong> on the map (when not in a placement/delete/edit/picking mode that uses the crosshair).</li>
+          <li><strong>Zoom:</strong> <strong>Mouse wheel</strong> over the map (zoom is centred on the map centre / CENTRE waypoint logic in code).</li>
+          <li><strong>Measure distance:</strong> <strong>Middle mouse button</strong> down on the map → drag → release to finish; a coloured line and label appear. <strong>Left-click</strong> a measurement’s text label to remove that measurement.</li>
+          <li><strong>Context menu (waypoints, routes, ATC, backgrounds):</strong> <strong>Right-click</strong> on the <strong>visualization</strong> area around the map while Edit Airspace is open and <em>not</em> already inside a special map mode (placement, delete waypoint, edit waypoint, add-route picking, route delete/edit, add/delete ATC sector). A custom menu opens; hover submenus (<strong>Waypoints</strong>, <strong>Routes</strong>, <strong>ATC Sector</strong>, <strong>Background</strong>) then <strong>left-click</strong> a command. Commands start modes or open modals as follows:
+            <ul>
+              <li><strong>Add Waypoint:</strong> cursor crosshair; <strong>left-click</strong> the map to drop a point → opens Add Waypoint with coordinates filled.</li>
+              <li><strong>Delete Waypoint:</strong> crosshair; <strong>left-click</strong> a waypoint to delete (with confirmation).</li>
+              <li><strong>Edit Waypoint:</strong> crosshair; <strong>left-click</strong> a waypoint → opens edit form.</li>
+              <li><strong>Add Route:</strong> crosshair; <strong>left-click</strong> waypoints in order to build the chain; <strong>middle-click</strong> a waypoint removes the <em>last</em> occurrence of that waypoint from the chain; <strong>right-click</strong> opens a small menu to save or cancel the route.</li>
+              <li><strong>Delete Route:</strong> crosshair; hover route segments; <strong>left-click</strong> to pick a route to delete (disambiguation panel if needed).</li>
+              <li><strong>Edit Route:</strong> crosshair; click-drag on map to edit geometry per app rules.</li>
+              <li><strong>Add ATC Sector / Delete ATC Sector / Edit ATC Sectors:</strong> enter the corresponding polygon pick or list flows; use <strong>left-click</strong> on the map or dialogs as prompted; <strong>right-click</strong> may open a cancel/context menu while a mode is active.</li>
+              <li><strong>ADD / Delete / Edit Background:</strong> opens pick lists or editors; list items are chosen with <strong>left-click</strong> (see on-screen hints in those modals).</li>
+            </ul>
+          </li>
+        </ul>
+        <h4>“CLICK HERE for WAYPOINTS, ROUTES and ATC SECTORS”</h4>
+        <p><strong>Left-click</strong> this bar to scroll the page focus to the bottom panels.</p>
+        <h4>Bottom panels</h4>
+        <ul>
+          <li><strong>Search</strong> fields — type with keyboard; lists filter.</li>
+          <li>Waypoint / route / ATC sector rows — <strong>left-click</strong> row actions (edit, delete, etc.) as rendered per item.</li>
+        </ul>
+        <h4>Unsaved changes</h4>
+        <p>Closing Edit Airspace with pending changes can open <strong>Unsaved changes</strong>: <strong>Save</strong> / <strong>Exit without saving</strong> / <strong>×</strong> — all left-click.</p>
+
+        <h3>3a.7 Edit Exercise (full-screen; excluding Create Flows &amp; Load Flows)</h3>
+        <h4>Header</h4>
+        <ul>
+          <li><strong>×</strong> — close Edit Exercise (left-click).</li>
+        </ul>
+        <h4>Sidebar — selection</h4>
+        <ul>
+          <li><strong>Airspace</strong> / <strong>Exercise</strong> dropdowns — left-click to open; left-click option.</li>
+        </ul>
+        <h4>Sidebar — actions (left-click unless noted)</h4>
+        <ul>
+          <li><strong>Add Flight</strong> — opens Add/Edit Flight modal (enabled when an exercise is selected).</li>
+          <li><strong>Add Multiple Flights</strong> — opens bulk paste/import modal.</li>
+          <li><strong>Save Exercise</strong> — saves flights for the current exercise.</li>
+          <li><strong>Preview</strong> time <strong>slider</strong> — drag with left mouse to scrub preview time; clock updates.</li>
+        </ul>
+        <h4>Flights section (collapsible)</h4>
+        <ul>
+          <li><strong>Flights (n)</strong> header row — <strong>left-click</strong> the toggle (chevron + title) to expand or collapse the list.</li>
+          <li><strong>all flights listed</strong> — opens a read-only text modal with one line per flight; <strong>Copy</strong> / <strong>Close</strong> are left-click.</li>
+          <li><strong>Export</strong> — downloads a CSV of flight plans (left-click).</li>
+          <li>Each flight row: <strong>left-click</strong> the row to select it. Buttons on the row (e.g. Edit / Duplicate / Delete) — <strong>left-click</strong> (Delete may confirm).</li>
+        </ul>
+        <h4>Exercise editor map (<code>exerciseEditorCanvas</code>)</h4>
+        <ul>
+          <li><strong>Pan:</strong> <strong>left-drag</strong> on empty map.</li>
+          <li><strong>Zoom:</strong> <strong>mouse wheel</strong> (zoom keeps the point under the cursor).</li>
+          <li><strong>Drag preview label:</strong> uses the same <strong>Label move</strong> setting as the simulation (<strong>SIM Settings</strong>): <strong>left</strong>, <strong>middle</strong>, or <strong>right</strong> button on the label box, then drag. Default in bundled preset is often <strong>middle</strong>.</li>
+          <li><strong>Adjust spawn time along route (preview):</strong> with preview time &gt; 0, <strong>middle-click</strong> on an aircraft <em>symbol</em> (not on the label box) and drag; release to commit spawn time from along-track position.</li>
+          <li><strong>Edit flight from map:</strong> <strong>right-click</strong> an aircraft symbol → opens the flight in <strong>Edit Flight</strong> modal.</li>
+          <li><strong>Pick route on map (from Add/Edit Flight):</strong> when that mode is active, the Add Flight modal closes and a banner appears. Use the <strong>middle mouse button</strong> on the map: <strong>middle-click</strong> a waypoint to add or toggle it in the route sequence; <strong>middle-click</strong> empty airspace to insert a coordinate token; if several routes pass under the cursor, a disambiguation panel can open (choose with the mouse). <strong>Right-click</strong> on the map opens a context menu (finish segment, cancel, etc.). When <em>not</em> in pick mode, <strong>right-click</strong> an aircraft symbol still opens <strong>Edit Flight</strong>.</li>
+        </ul>
+        <h4>Add Flight / Edit Flight modal</h4>
+        <ul>
+          <li><strong>×</strong> / <strong>Cancel</strong> — close (left-click). Backdrop click does <em>not</em> close this modal.</li>
+          <li><strong>Pick on Map</strong> — starts route picking on the exercise map (left-click).</li>
+          <li><strong>Create</strong> / <strong>Save</strong> (submit) — saves flight (left-click).</li>
+          <li>Autocomplete suggestions for aircraft type and route — <strong>left-click</strong> a suggestion to choose.</li>
+        </ul>
+        <h4>Add Multiple Flights modal</h4>
+        <ul>
+          <li><strong>×</strong> / <strong>Cancel</strong> — close (left-click). Backdrop does not close.</li>
+          <li><strong>Import</strong> (submit) — parses pasted lines (left-click).</li>
+        </ul>
+
+        <h3>3a.8 Edit Aircraft database</h3>
+        <ul>
+          <li><strong>×</strong> / <strong>Close</strong> — close modal (left-click).</li>
+          <li><strong>Aircraft type</strong> dropdown — left-click to choose a type.</li>
+          <li><strong>Turn Radius</strong> — opens in-place turn-radius band editor; <strong>Default</strong> / <strong>Save</strong> / <strong>Close</strong> (left-click). Grid cells edited with mouse/keyboard per field.</li>
+          <li><strong>Update override</strong> — writes current numeric fields into the override text for that type (left-click).</li>
+          <li><strong>Remove override</strong> — removes override for selected type (left-click).</li>
+          <li><strong>Overrides</strong> textarea — click to focus; edit text with keyboard.</li>
+          <li><strong>Restore defaults</strong> — clears overrides in storage after confirm (left-click).</li>
+          <li><strong>Save</strong> — persists overrides (left-click).</li>
+        </ul>
+
+        <p class="hint-text" style="color: var(--muted); margin-top: 1rem;">If a future app version adds buttons or changes mouse bindings, compare with <code>templates/index.html</code> and <code>static/js/main.js</code> (search for element ids such as <code>editSectorBtn</code>, <code>exerciseEditorCanvasElement</code>, <code>sectorCanvas</code>).</p>
+      </section>
+
       <section id="sectors-exercises">
         <h2>4. Airspace &amp; exercises</h2>
+        <p>For a full list of Settings-related buttons and mouse actions (Edit Airspace map, Edit Exercise map, modals), see <a href="#settings-reference">section 3a</a>.</p>
         <h3>4.1 Sector editor</h3>
         <p>Waypoints use latitude and longitude; a <strong>CENTRE</strong> / <strong>CENTER</strong> waypoint anchors the radar. Routes connect waypoints; boundaries define sectors.</p>
         <h3>4.2 Exercise editor</h3>
@@ -77,7 +231,7 @@
 
       <section id="aircraft-db">
         <h2>5. Aircraft database</h2>
-        <p>Default performance comes from the built-in database. <strong>Overrides</strong> are per aircraft type. <strong>Turn radius bands</strong> (by flight level) affect displayed trajectories and turn behaviour.</p>
+        <p>Default performance comes from the built-in database. <strong>Overrides</strong> are per aircraft type. <strong>Turn radius bands</strong> (by flight level) affect displayed trajectories and turn behaviour. Button-by-button behaviour from Settings is in <a href="#settings-reference">section 3a.8</a>.</p>
       </section>
 
       <section id="run-workflow">
