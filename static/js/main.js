@@ -659,7 +659,7 @@ function renderDeleteSectorsList() {
         deleteList.innerHTML = `
             <div class="empty-state">
                 <div class="empty-state-icon">📭</div>
-                <div class="empty-state-text">No sectors available to delete.</div>
+                <div class="empty-state-text">No airspaces available to delete.</div>
             </div>
         `;
         return;
@@ -689,7 +689,7 @@ function renderDeleteSectorsList() {
             const sector = sectors.find(s => s.id === sectorId);
             if (!sector) return;
             const linkedCount = exercises.filter(ex => ex && ex.sectorId === sectorId).length;
-            const msg = `Are you sure you want to delete the sector "${sector.name}"?\n\nThis will also delete ${linkedCount} linked exercise(s).\n\nThis action cannot be undone.`;
+            const msg = `Are you sure you want to delete the airspace "${sector.name}"?\n\nThis will also delete ${linkedCount} linked exercise(s).\n\nThis action cannot be undone.`;
             if (confirm(msg)) {
                 deleteSector(sectorId);
             }
@@ -716,7 +716,7 @@ function deleteSector(sectorId) {
     try { renderDeleteSectorsList(); } catch (e) {}
 
     if (sector) {
-        alert(`Sector "${sector.name}" has been deleted successfully.`);
+        alert(`Airspace "${sector.name}" has been deleted successfully.`);
     }
 }
 
@@ -25274,7 +25274,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         openModal('deleteExercisesModal');
     });
 
-    // Delete Sector button handler (in Settings modal)
+    // Delete Airspace button handler (in Settings modal)
     document.getElementById('deleteSectorBtn')?.addEventListener('click', function() {
         renderDeleteSectorsList();
         openModal('deleteSectorsModal');
