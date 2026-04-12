@@ -301,6 +301,15 @@ footer {
     align-items: center;
 }
 
+/* Stacked modal: Create Sub-Flow over Flow details */
+#createSubFlowModal.create-sub-flow-modal {
+    z-index: 1100;
+}
+
+#deleteSubFlowConfirmModal.delete-sub-flow-confirm-modal {
+    z-index: 1150;
+}
+
 /* Edit Airspace: map right-click menu + click-to-place waypoint hint */
 .sector-map-context-menu {
     position: fixed;
@@ -407,6 +416,208 @@ footer {
 .sector-map-context-submenu-flip .sector-map-context-submenu {
     left: auto;
     right: calc(100% - 6px);
+}
+
+.sector-map-context-placeholder-item {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.sector-map-bg-calib-panel {
+    margin-top: 1rem;
+}
+
+.sector-map-bg-calib-hint {
+    color: rgba(245, 247, 250, 0.92);
+    font-weight: 600;
+    margin-bottom: 0.75rem;
+    line-height: 1.4;
+}
+
+.sector-map-bg-img-host {
+    position: relative;
+    width: 100%;
+    min-height: 220px;
+    max-height: min(52vh, 520px);
+    background: rgba(0, 0, 0, 0.25);
+    border-radius: 10px;
+    border: 1px solid rgba(74, 144, 226, 0.35);
+    overflow: hidden;
+    margin-bottom: 1rem;
+    touch-action: none;
+}
+
+.sector-map-bg-panzoom-layer {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transform-origin: center center;
+    will-change: transform;
+    z-index: 0;
+}
+
+.sector-map-bg-calib-img {
+    display: block;
+    max-width: 100%;
+    max-height: min(52vh, 520px);
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    cursor: crosshair;
+    vertical-align: middle;
+    pointer-events: auto;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.sector-map-bg-calib-marker {
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    margin-left: -7px;
+    margin-top: -7px;
+    border-radius: 50%;
+    border: 2px solid #fff;
+    box-shadow: 0 0 0 2px rgba(230, 74, 25, 0.95);
+    background: #ff8c42;
+    pointer-events: auto;
+    cursor: grab;
+    touch-action: none;
+    z-index: 3;
+}
+
+.sector-map-bg-calib-marker-dragging {
+    cursor: grabbing;
+}
+
+.sector-map-bg-coord-block {
+    margin-top: 0.75rem;
+    padding: 0.75rem;
+    border-radius: 8px;
+    background: rgba(26, 47, 74, 0.35);
+    border: 1px solid rgba(74, 144, 226, 0.22);
+}
+
+.sector-map-bg-coord-block-title {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: rgba(245, 247, 250, 0.88);
+    margin-bottom: 0.5rem;
+}
+
+.sector-map-bg-coord-row {
+    display: grid;
+    grid-template-columns: minmax(0, 0.88fr) minmax(0, 0.88fr) minmax(0, 1.1fr);
+    gap: 0.65rem;
+    align-items: end;
+}
+
+.sector-map-bg-coord-field-compact .form-input {
+    max-width: 100%;
+}
+
+.sector-map-bg-coord-field-waypoint .form-input {
+    max-width: 100%;
+}
+
+.sector-map-bg-wp-get-row {
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 0.45rem;
+}
+
+.sector-map-bg-wp-input {
+    flex: 0 1 7.5rem;
+    min-width: 4.5rem;
+    max-width: 9rem;
+}
+
+.sector-map-bg-wp-get-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 0.45rem 0.55rem;
+    font-size: 0.8rem;
+    line-height: 1.2;
+}
+
+@media (max-width: 720px) {
+    .sector-map-bg-coord-row {
+        grid-template-columns: 1fr;
+    }
+}
+
+.sector-map-bg-edit-pick-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-height: min(50vh, 360px);
+    overflow-y: auto;
+}
+
+.sector-map-bg-edit-pick-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 0.65rem 0.85rem;
+    border-radius: 8px;
+    border: 1px solid rgba(74, 144, 226, 0.35);
+    background: rgba(26, 47, 74, 0.45);
+    color: rgba(245, 247, 250, 0.95);
+    font-size: 0.95rem;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.sector-map-bg-edit-pick-item:hover {
+    background: rgba(74, 144, 226, 0.22);
+    border-color: rgba(74, 144, 226, 0.55);
+}
+
+#sectorMapBackgroundModal .sector-map-bg-modal-footer,
+#sectorMapBackgroundPickEditModal .sector-map-bg-pick-edit-footer {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+#sectorMapBackgroundModal .sector-map-bg-modal-footer .btn,
+#sectorMapBackgroundPickEditModal .sector-map-bg-pick-edit-footer .btn,
+#sectorMapBackgroundPickDeleteModal .sector-map-bg-pick-delete-footer .btn,
+#sectorMapBackgroundConfirmDeleteOneModal .sector-map-bg-confirm-delete-footer .btn,
+#sectorMapBackgroundConfirmDeleteAllModal .sector-map-bg-confirm-delete-all-footer .btn {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    padding: 0.75rem 1.5rem;
+    font-size: 1rem;
+    line-height: 1.2;
+    min-height: 0;
+    min-width: 120px;
+}
+
+#sectorMapBackgroundPickDeleteModal .sector-map-bg-pick-delete-footer,
+#sectorMapBackgroundConfirmDeleteOneModal .sector-map-bg-confirm-delete-footer,
+#sectorMapBackgroundConfirmDeleteAllModal .sector-map-bg-confirm-delete-all-footer {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.sector-map-bg-confirm-delete-msg {
+    margin: 0 0 0.25rem 0;
+    color: rgba(245, 247, 250, 0.92);
+    font-size: 1rem;
+    line-height: 1.45;
 }
 
 .sector-map-context-submenu-item {
@@ -683,6 +894,101 @@ footer {
     padding: 1.25rem 2rem;
     border-top: 2px solid rgba(74, 144, 226, 0.3);
     background: rgba(26, 47, 74, 0.35);
+}
+
+/* ATC Sectors modal: orange sector names, row Edit/Delete same height as Clear form, centered Close */
+#atcSectorsModal .atc-sectors-existing-list .boundary-item {
+    color: #f5f7fa;
+}
+
+#atcSectorsModal .atc-sectors-existing-list .boundary-points {
+    color: #ff8c42;
+    font-weight: 600;
+}
+
+#atcSectorsModal .atc-sectors-existing-list .boundary-actions .btn {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    padding: 0.75rem 1.5rem;
+    font-size: 1rem;
+    line-height: 1.2;
+    min-height: 0;
+    min-width: 5.5rem;
+}
+
+#atcSectorsModal .modal-footer {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
+
+#atcSectorsModal .modal-footer .btn {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    padding: 0.75rem 1.5rem;
+    font-size: 1rem;
+    line-height: 1.2;
+    min-height: 0;
+    min-width: 120px;
+}
+
+/* Airports modal: Add runway same height as top ADD; footer Close centered + compact */
+#airportsModal .runways-header .btn {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    padding: 0.75rem 1.5rem;
+    font-size: 1rem;
+    line-height: 1.2;
+    min-height: 0;
+    min-width: 5.5rem;
+}
+
+#airportsModal .modal-footer {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
+
+#airportsModal .modal-footer .btn {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    padding: 0.75rem 1.5rem;
+    font-size: 1rem;
+    line-height: 1.2;
+    min-height: 0;
+    min-width: 120px;
+}
+
+/* Add Runway / Add Approach (incl. Edit Approach): footer buttons side-by-side, compact */
+#addRunwayModal .modal-footer,
+#addApproachModal .modal-footer {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+#addRunwayModal .modal-footer .btn,
+#addApproachModal .modal-footer .btn {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    padding: 0.75rem 1.5rem;
+    font-size: 1rem;
+    line-height: 1.2;
+    min-height: 0;
+    min-width: 120px;
 }
 
 /* STCA Parameters modal: compact buttons (~1/3 default .btn height); Save + Close on one line */
@@ -993,10 +1299,10 @@ footer {
 }
 
 .exercise-sidebar {
-    flex: 1 1 50%;
-    width: auto;
-    max-width: 50%;
-    min-width: 340px;
+    flex: 0 0 33.333333%;
+    width: 33.333333%;
+    max-width: 33.333333%;
+    min-width: 0;
     background: rgba(26, 47, 74, 0.55);
     border-right: 2px solid rgba(74, 144, 226, 0.25);
     padding: 1rem;
@@ -1006,11 +1312,406 @@ footer {
     overflow: hidden;
 }
 
+.exercise-sidebar-panel {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    overflow: hidden;
+    min-width: 0;
+}
+
+.exercise-create-flows-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-shrink: 0;
+}
+
+.exercise-create-flows-title {
+    margin: 0;
+    font-size: 1.05rem;
+    color: #f5f7fa;
+    font-weight: 600;
+}
+
+.exercise-create-flows-close {
+    position: static;
+    flex-shrink: 0;
+    font-size: 1.5rem;
+    line-height: 1;
+    padding: 0.15rem 0.45rem;
+}
+
+.exercise-flows-subheader {
+    margin: 0 0 0.5rem 0;
+    font-size: 0.95rem;
+    color: #f5f7fa;
+    font-weight: 600;
+}
+
+.exercise-flows-list-section {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.exercise-flows-list {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.exercise-flow-list-item {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+    padding: 0.65rem 0.75rem;
+    background: rgba(44, 62, 80, 0.55);
+    border: 1px solid rgba(74, 144, 226, 0.25);
+    border-radius: 8px;
+    color: #f5f7fa;
+    font-size: 0.9rem;
+}
+
+.exercise-flow-list-item-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.exercise-flow-list-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    justify-content: flex-end;
+}
+
+.exercise-flow-list-actions .btn {
+    padding: 0.25rem 0.5rem;
+    font-size: 0.8rem;
+    line-height: 1.2;
+}
+
+.add-flow-details-actions {
+    margin-top: 1rem;
+    display: flex;
+    gap: 0.5rem;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+}
+
+.add-flow-reposition-wrap {
+    margin-bottom: 0;
+}
+
+.flow-details-read-dl {
+    margin: 0;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.35rem 1rem;
+    font-size: 0.9rem;
+}
+
+.flow-details-read-dl dt {
+    margin: 0;
+    color: rgba(245, 247, 250, 0.65);
+    font-weight: 600;
+}
+
+.flow-details-read-dl dd {
+    margin: 0;
+    color: #f5f7fa;
+}
+
+.flow-details-read-color-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.flow-details-read-swatch {
+    display: inline-block;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    vertical-align: middle;
+}
+
+.delete-flow-confirm-message {
+    margin: 0 0 1rem 0;
+    color: #f5f7fa;
+    font-size: 0.95rem;
+}
+
+.delete-flow-confirm-actions {
+    display: flex;
+    gap: 0.5rem;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+}
+
+.flow-details-subflow-toolbar {
+    margin-bottom: 0.75rem;
+}
+
+.flow-details-subflows-heading {
+    margin: 0 0 0.5rem 0;
+    font-size: 1rem;
+    color: #f5f7fa;
+    font-weight: 600;
+}
+
+.flow-details-subflows-list {
+    margin-bottom: 1.25rem;
+    max-height: 12rem;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.flow-subflow-list-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    padding: 0.45rem 0.6rem;
+    background: rgba(44, 62, 80, 0.45);
+    border: 1px solid rgba(74, 144, 226, 0.2);
+    border-radius: 6px;
+    font-size: 0.88rem;
+    color: #f5f7fa;
+}
+
+.flow-subflow-list-item-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.flow-subflow-list-item-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.flow-subflow-list-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    justify-content: flex-end;
+}
+
+.flow-subflow-list-actions .btn {
+    padding: 0.25rem 0.5rem;
+    font-size: 0.8rem;
+    line-height: 1.2;
+}
+
+.flow-details-read-dl--main {
+    margin-top: 0.5rem;
+}
+
+.form-textarea {
+    min-height: 3rem;
+    resize: vertical;
+    font-family: inherit;
+}
+
+#createSubFlowModal .form-input.form-input--invalid,
+#createSubFlowModal .form-textarea.form-input--invalid {
+    border-color: #c62828 !important;
+    box-shadow: 0 0 0 2px rgba(198, 40, 40, 0.35);
+}
+
+.exercise-flow-color-dot {
+    flex-shrink: 0;
+    width: 0.65rem;
+    height: 0.65rem;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.exercise-flow-list-name {
+    min-width: 0;
+}
+
+.exercise-add-flow-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.exercise-add-flow-btn {
+    width: 100%;
+    padding: 0.28rem 0.75rem;
+    min-height: 0;
+    line-height: 1.2;
+    font-size: 0.85rem;
+}
+
+.exercise-add-flow-btn.add-flow-pick-active {
+    background: #c62828;
+    border-color: #b71c1c;
+    color: #fff;
+}
+
+.exercise-add-flow-btn.add-flow-pick-active:hover {
+    background: #b71c1c;
+}
+
+.exercise-add-flow-hint {
+    margin: 0;
+    font-size: 0.78rem;
+    line-height: 1.35;
+    color: rgba(245, 247, 250, 0.85);
+}
+
+.exercise-save-flows-btn {
+    width: 100%;
+}
+
+.exercise-preview-time-block {
+    width: 100%;
+    margin-top: 0.65rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid rgba(74, 144, 226, 0.2);
+}
+
+.exercise-preview-time-label {
+    display: block;
+    margin: 0 0 0.4rem 0;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: rgba(245, 247, 250, 0.88);
+}
+
+.exercise-preview-time-slider {
+    display: block;
+    width: 100%;
+    height: 1.35rem;
+    margin: 0;
+    padding: 0;
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+}
+
+.exercise-preview-time-slider:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+}
+
+.exercise-preview-time-slider::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 3px;
+    background: rgba(44, 62, 80, 0.9);
+    border: 1px solid rgba(74, 144, 226, 0.35);
+}
+
+.exercise-preview-time-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    margin-top: -6px;
+    border-radius: 50%;
+    background: #4a90e2;
+    border: 2px solid rgba(245, 247, 250, 0.95);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.exercise-preview-time-slider:disabled::-webkit-slider-thumb {
+    background: rgba(74, 144, 226, 0.45);
+}
+
+.exercise-preview-time-slider::-moz-range-track {
+    height: 6px;
+    border-radius: 3px;
+    background: rgba(44, 62, 80, 0.9);
+    border: 1px solid rgba(74, 144, 226, 0.35);
+}
+
+.exercise-preview-time-slider::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #4a90e2;
+    border: 2px solid rgba(245, 247, 250, 0.95);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.exercise-preview-clock-wrap {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    margin-top: 0.45rem;
+    width: 100%;
+}
+
+.exercise-preview-time-clock {
+    font-size: 0.95rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.04em;
+    color: #f5f7fa;
+}
+
+.exercise-flights-list-textarea {
+    width: 100%;
+    box-sizing: border-box;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.82rem;
+    line-height: 1.45;
+    resize: vertical;
+    min-height: 12rem;
+}
+
+.exercise-flights-list-text-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.form-input-color {
+    height: 2.25rem;
+    padding: 0.15rem 0.25rem;
+    cursor: pointer;
+}
+
 .exercise-sidebar-section h3 {
     margin: 0 0 0.5rem 0;
     font-size: 1rem;
     color: #f5f7fa;
     font-weight: 600;
+}
+
+.exercise-select-row {
+    display: flex;
+    flex-direction: row;
+    gap: 0.75rem;
+    align-items: flex-start;
+    min-width: 0;
+}
+
+.exercise-select-field {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
 }
 
 .exercise-label {
@@ -1031,11 +1732,146 @@ footer {
     font-size: 0.9rem;
 }
 
+.exercise-sidebar-actions-row {
+    display: flex;
+    flex-direction: row;
+    gap: 0.5rem;
+    align-items: stretch;
+    min-width: 0;
+}
+
+.exercise-sidebar-actions-row--compact .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 2.5rem;
+    padding: 0.25rem 0.4rem;
+    font-size: 0.72rem;
+    line-height: 1.2;
+    box-sizing: border-box;
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    gap: 0;
+    text-align: center;
+}
+
 .exercise-flights-section {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.exercise-flights-section:not(.exercise-flights-section--collapsed) {
+    flex: 1;
+}
+
+.exercise-flights-section--collapsed {
+    flex: 0 0 auto;
+}
+
+.exercise-flights-section-header-row {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+    margin: 0 0 0.5rem 0;
+}
+
+.exercise-flights-section--collapsed .exercise-flights-section-header-row {
+    margin-bottom: 0;
+}
+
+.exercise-flights-section-toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex: 1 1 auto;
+    min-width: 0;
+    width: auto;
+    margin: 0;
+    padding: 0.3rem 0.35rem;
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font: inherit;
+    font-size: 1rem;
+    color: #f5f7fa;
+    font-weight: 600;
+    text-align: left;
+}
+
+.exercise-flights-section-toggle:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.07);
+}
+
+.exercise-flights-section-toggle:focus {
+    outline: none;
+}
+
+.exercise-flights-section-toggle:focus-visible {
+    box-shadow: 0 0 0 2px rgba(74, 144, 226, 0.65);
+}
+
+.exercise-flights-header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    flex: 0 0 auto;
+    min-width: 0;
+}
+
+.exercise-flights-header-actions .exercise-flights-header-btn.btn {
+    padding: 0.6rem 0.9rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    min-height: 0;
+    box-shadow: none;
+    transform: none;
+    white-space: nowrap;
+}
+
+.exercise-flights-header-actions .exercise-flights-header-btn.btn:hover:not(:disabled) {
+    transform: none;
+}
+
+.exercise-flights-header-actions .exercise-flights-header-btn.btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.exercise-flights-section-chevron {
+    display: inline-block;
+    flex-shrink: 0;
+    font-size: 0.6rem;
+    line-height: 1;
+    opacity: 0.9;
+    transition: transform 0.15s ease;
+}
+
+.exercise-flights-section--collapsed .exercise-flights-section-chevron {
+    transform: rotate(-90deg);
+}
+
+.exercise-flights-count {
+    font-weight: 500;
+    opacity: 0.88;
+}
+
+.exercise-flights-section-body {
     flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
+}
+
+.exercise-flights-section--collapsed .exercise-flights-section-body {
+    display: none;
 }
 
 .exercise-flights-container {
@@ -1084,8 +1920,7 @@ footer {
 }
 
 .exercise-map {
-    flex: 1 1 50%;
-    max-width: 50%;
+    flex: 1 1 0;
     min-width: 0;
     background: #ffffff;
 }
@@ -1094,10 +1929,16 @@ footer {
     .edit-exercise-container {
         flex-direction: column;
     }
-    .exercise-sidebar,
-    .exercise-map {
-        max-width: 100%;
+    .exercise-sidebar {
+        flex: 0 0 auto;
         width: 100%;
+        max-width: 100%;
+    }
+    .exercise-map {
+        flex: 1 1 0;
+        width: 100%;
+        max-width: 100%;
+        min-height: 0;
     }
 }
 
@@ -1115,6 +1956,84 @@ footer {
     display: block;
     cursor: default;
     user-select: none;
+}
+
+.add-flight-route-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.5rem;
+}
+
+.add-flight-route-label-row label {
+    margin-bottom: 0;
+}
+
+.add-flight-pick-route-btn {
+    padding: 0.35rem 0.65rem !important;
+    font-size: 0.8rem !important;
+    min-height: 0 !important;
+    flex-shrink: 0;
+}
+
+.add-flight-route-pick-banner {
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    top: 12px;
+    z-index: 12000;
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+    max-width: min(960px, calc(100vw - 24px));
+    padding: 0.6rem 1rem;
+    background: rgba(26, 47, 74, 0.95);
+    border: 1px solid rgba(74, 144, 226, 0.45);
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.add-flight-route-pick-banner-text {
+    font-size: 0.85rem;
+    color: #f5f7fa;
+    line-height: 1.35;
+}
+
+.add-flight-route-pick-context-menu {
+    position: fixed;
+    z-index: 12001;
+    min-width: 180px;
+    padding: 0.35rem;
+    background: rgba(26, 47, 74, 0.98);
+    border: 1px solid rgba(74, 144, 226, 0.5);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.add-flight-route-pick-menu-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 0.5rem 0.65rem;
+    font-size: 0.9rem;
+    color: #f5f7fa;
+    background: rgba(74, 144, 226, 0.15);
+    border: 1px solid rgba(74, 144, 226, 0.25);
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.add-flight-route-pick-menu-item:hover {
+    background: rgba(74, 144, 226, 0.35);
+}
+
+#exerciseEditorRouteDisambigPanel {
+    z-index: 12002;
 }
 
 .hint-text {
@@ -1189,6 +2108,27 @@ footer {
     display: grid;
     grid-template-columns: 1fr 1fr 1fr;
     gap: 0.75rem;
+}
+
+.form-row-4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.5rem;
+    align-items: end;
+}
+
+#addFlightModal .add-flight-compact-row label {
+    font-size: 0.82rem;
+    margin-bottom: 0.25rem;
+}
+
+#addFlightModal .add-flight-compact-row .form-input {
+    padding: 0.45rem 0.5rem;
+    font-size: 0.88rem;
+}
+
+#addFlightModal .add-flight-compact-block .hint-text {
+    margin-top: 0.35rem;
 }
 
 .exercise-autocomplete-group {
@@ -1725,6 +2665,38 @@ select optgroup {
     font-size: 0.9rem;
     border-radius: 4px;
     height: auto;
+}
+
+.sector-map-bg-opacity-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.2rem 0.55rem;
+    border-radius: 6px;
+    background: rgba(26, 47, 74, 0.45);
+    border: 1px solid rgba(74, 144, 226, 0.35);
+}
+
+.sector-map-bg-opacity-label {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: rgba(245, 247, 250, 0.88);
+    white-space: nowrap;
+}
+
+.sector-map-bg-opacity-slider {
+    width: 100px;
+    max-width: 22vw;
+    accent-color: #4a90e2;
+    cursor: pointer;
+}
+
+.sector-map-bg-opacity-value {
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: rgba(245, 247, 250, 0.75);
+    min-width: 2.5rem;
+    text-align: right;
 }
 
 .strip-content h3 {

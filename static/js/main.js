@@ -7,6 +7,8 @@ const STORAGE_EXERCISES_KEY = 'atc_exercises';
 // Server-backed cache: sectors and exercises are shared across all clients
 let serverSectorsCache = [];
 let serverExercisesCache = [];
+/** Named flow packages from flows.json (per airspace: sectorId + sectorName). */
+let serverFlowsLibraryCache = [];
 
 // Initialize data storage (legacy fallback)
 function initStorage() {
@@ -36,6 +38,39 @@ function loadExercisesFromServer() {
             if (Array.isArray(data.exercises)) serverExercisesCache = data.exercises;
         })
         .catch(() => {});
+}
+
+function loadFlowsLibraryFromServer() {
+    return fetch('/api/flows')
+        .then(r => r.json())
+        .then(data => {
+            if (Array.isArray(data.flows)) serverFlowsLibraryCache = data.flows;
+        })
+        .catch(() => {});
+}
+
+function getFlowsLibrary() {
+    return serverFlowsLibraryCache;
+}
+
+/** For future Load Flows: packages tied to this airspace (id and/or saved name). */
+function getFlowPackagesForAirspace(sectorId, sectorName) {
+    const sid = sectorId != null ? String(sectorId) : '';
+    const sname = sectorName != null ? String(sectorName).trim() : '';
+    return getFlowsLibrary().filter(p => {
+        if (!p || typeof p !== 'object') return false;
+        if (sid && String(p.sectorId || '') === sid) return true;
+        if (sname && String(p.sectorName || '').trim() === sname) return true;
+        return false;
+    });
+}
+
+function cloneFlowsForLibrary(flows) {
+    try {
+        return JSON.parse(JSON.stringify(flows && Array.isArray(flows) ? flows : []));
+    } catch (e) {
+        return [];
+    }
 }
 
 // Get sectors (from server-backed cache)
@@ -142,17 +177,44 @@ function closeModal(modalId) {
             try { endSectorMapWaypointEditMode(); } catch (eE) {}
             try { endSectorMapAddRoutePickingMode(); } catch (eR) {}
             try { endSectorMapRouteDeleteMode(); } catch (eRt) {}
+            try { endSectorMapAtcSectorDeleteMode(); } catch (eAtcDel) {}
             try { endSectorMapRouteEditMode(); } catch (eRe) {}
+            try { endSectorMapAddAtcSectorMode(); } catch (eAtc) {}
+            try { endSectorMapAtcSectorEditMode(); } catch (eAtcEd) {}
             try { clearSectorMapMeasurements(); } catch (eM) {}
             try { hideSectorMapContextMenu(); } catch (e2) {}
             try { hideSectorMapAddRouteCommitMenu(); } catch (e3) {}
             try { hideSectorMapRouteEditCommitMenu(); } catch (e4) {}
+            try { clearSectorMapSessionBackground(); } catch (eBg) {}
+        }
+        if (modalId === 'sectorMapBackgroundModal') {
+            resetSectorMapBackgroundWizard({ revokePendingUrl: true });
+        }
+        if (modalId === 'sectorMapBackgroundConfirmDeleteOneModal') {
+            pendingDeleteBackgroundIndex = null;
+            if (sectorMapSessionBackgroundLayers.length > 0) {
+                renderSectorMapBackgroundDeletePickList();
+                requestAnimationFrame(function() {
+                    openModal('sectorMapBackgroundPickDeleteModal');
+                });
+            }
+        }
+        if (modalId === 'sectorMapBackgroundConfirmDeleteAllModal') {
+            if (sectorMapSessionBackgroundLayers.length > 0) {
+                renderSectorMapBackgroundDeletePickList();
+                requestAnimationFrame(function() {
+                    openModal('sectorMapBackgroundPickDeleteModal');
+                });
+            }
         }
         if (modalId === 'deleteWaypointConfirmModal') {
             pendingDeleteWaypointId = null;
         }
         if (modalId === 'deleteRouteConfirmModal') {
             pendingDeleteRouteId = null;
+        }
+        if (modalId === 'deleteAtcSectorConfirmModal') {
+            pendingDeleteAtcSectorId = null;
         }
         modal.classList.remove('active');
         refreshBodyOverflowForModals();
@@ -261,7 +323,8 @@ function startSimulation(exercise) {
         boundaries: simulationBoundaries,
         sector: sector,
         exercise: exercise,
-        flights: Array.isArray(exercise.flights) ? exercise.flights.map(f => ({ ...f })) : []
+        flights: Array.isArray(exercise.flights) ? exercise.flights.map(f => ({ ...f })) : [],
+        flows: Array.isArray(sector.flows) ? sector.flows.map(fl => ({ ...fl })) : []
     };
 
     // Include airports/runways (for ARP/runway drawing in the running map)
@@ -435,12 +498,10 @@ function renderExercisesForSector(sectorId) {
                             <span class="exercise-detail-value">${exercise.duration} minutes</span>
                         </div>
                     ` : ''}
-                    ${exercise.aircraftCount ? `
-                        <div class="exercise-detail-item">
-                            <span class="exercise-detail-label">Aircraft Count:</span>
-                            <span class="exercise-detail-value">${exercise.aircraftCount}</span>
-                        </div>
-                    ` : ''}
+                    <div class="exercise-detail-item">
+                        <span class="exercise-detail-label">Aircraft:</span>
+                        <span class="exercise-detail-value">${Array.isArray(exercise.flights) ? exercise.flights.length : 0}</span>
+                    </div>
                 </div>
                 <div class="exercise-card-action" style="display: none;">
                     <button class="btn btn-success btn-run-simulation" data-exercise-id="${exercise.id}">
@@ -1136,6 +1197,8 @@ rebuildAircraftDatabase();
 let currentEditingExerciseId = null;
 let currentEditingSectorId = null;
 let currentEditingFlights = [];
+/** @type {Array<{id:string,name:string,color:string,radiusNm:number,lat:number,lon:number}>} Airspace flows for the current sector (persisted on sector as `flows`). */
+let currentEditingFlows = [];
 let currentEditingSector = null;
 let newCallsignCounter = 1;
 
@@ -1149,6 +1212,920 @@ let exerciseEditorDragStartX = 0;
 let exerciseEditorDragStartY = 0;
 let exerciseEditorDragStartPanX = 0;
 let exerciseEditorDragStartPanY = 0;
+
+/** Exercise preview: radar labels (hit targets for drag). */
+let exercisePreviewAircraftLabelBounds = [];
+/** Exercise preview: aircraft symbol centers + radius (px) for context-menu hit test. */
+let exercisePreviewAircraftSymbolBounds = [];
+let exercisePreviewIsDraggingLabel = false;
+let exercisePreviewDraggingAircraftId = null;
+let exercisePreviewLabelDragAnchorX = 0;
+let exercisePreviewLabelDragAnchorY = 0;
+let exercisePreviewLabelDragDrawRafId = null;
+/** @type {Record<string, { labelOffsetX: number, labelOffsetY: number, labelLeaderOffsetToCenter?: boolean }>} */
+let exercisePreviewLabelOffsetsByAircraftId = {};
+let exercisePreviewLabelZOrder = [];
+let exercisePreviewTracksCache = { sig: '', tracks: null };
+/** Middle-drag on preview aircraft symbol: adjust spawn time so position at current preview time matches route under cursor. */
+let exercisePreviewSpawnDragActive = false;
+let exercisePreviewSpawnDragFlightId = null;
+let exercisePreviewSpawnDragRafId = null;
+let exercisePreviewSpawnDragLastCanvasX = 0;
+let exercisePreviewSpawnDragLastCanvasY = 0;
+/** At drag start: integrated traveledNm minus cursor-projected NM (keeps grab point under cursor). */
+let exercisePreviewSpawnDragNmDelta = 0;
+
+/** Add Flight → Pick on Map: build route on exercise editor canvas (middle-click picks, right-click menu). */
+let addFlightRoutePickActive = false;
+/** @type {Array<{kind:'wp',id:string,name:string}|{kind:'coord',token:string,lat:number,lon:number}|{kind:'route',routeId:string,name:string,fromWpId:string,toWpId:string}>} */
+let addFlightRoutePickSequence = [];
+/** @type {{routeId:string,routeName:string,fromWpId:string}|null} */
+let addFlightRoutePickPendingRoute = null;
+let addFlightRoutePickHoverWpId = null;
+let addFlightRoutePickHoverRouteIds = [];
+let addFlightRoutePickHoverRaf = null;
+let addFlightRoutePickDisambigRouteIds = [];
+
+/** Create Flows → ADD Flow: middle-click pick on map */
+let addFlowPickActive = false;
+/** Waypoint hover highlight for add-flow pick or reposition pick */
+let flowMapPickHoverWpId = null;
+let addFlowPickHoverRaf = null;
+let pendingFlowPickLat = null;
+let pendingFlowPickLon = null;
+/** 'add' | 'edit' — which flow is being edited in addFlowDetailsModal */
+let flowDetailsModalMode = 'add';
+let flowDetailsEditingId = null;
+let flowRepositionPickActive = false;
+let flowRepositionTargetFlowId = null;
+let deleteFlowPendingId = null;
+/** Which modal to return to after exercise route pick: Add Flight vs Create Sub-Flow */
+let addFlightRoutePickReturnModal = 'addFlight';
+/** Parent flow id when Flow details modal is open (for sub-flows) */
+let flowDetailsReadModalFlowId = null;
+let createSubFlowModalMode = 'create';
+let createSubFlowEditingId = null;
+let deleteSubFlowPendingId = null;
+
+function normalizeSubFlowRecord(sf) {
+    if (!sf || typeof sf !== 'object') return null;
+    const id = String(sf.id || '').trim() || (Date.now().toString() + Math.random().toString(16).slice(2));
+    return {
+        id,
+        name: String(sf.name || '').trim() || 'Sub-flow',
+        route: String(sf.route || '').trim(),
+        callsignLetters: String(sf.callsignLetters || '').trim(),
+        adepAdesPairs: String(sf.adepAdesPairs || '').trim(),
+        pelAlvRlvPairs: String(sf.pelAlvRlvPairs || '').trim(),
+        departureProfile: !!sf.departureProfile
+    };
+}
+
+function normalizeFlowRecord(fl) {
+    if (!fl || typeof fl !== 'object') return null;
+    const id = String(fl.id || '').trim() || (Date.now().toString() + Math.random().toString(16).slice(2));
+    const lat = Number(fl.lat);
+    const lon = Number(fl.lon);
+    if (!isFinite(lat) || !isFinite(lon)) return null;
+    const name = String(fl.name || 'Flow').trim() || 'Flow';
+    const color = typeof fl.color === 'string' && /^#[0-9A-Fa-f]{6}$/.test(fl.color.trim()) ? fl.color.trim() : '#3388ff';
+    const r = Number(fl.radiusNm);
+    const radiusNm = Number.isFinite(r) && r > 0 ? r : 5;
+    const subFlowsRaw = Array.isArray(fl.subFlows) ? fl.subFlows : [];
+    const subFlows = subFlowsRaw.map(normalizeSubFlowRecord).filter(Boolean);
+    return { id, name, color, radiusNm, lat, lon, subFlows };
+}
+
+function normalizeFlowsFromSector(sector) {
+    const raw = Array.isArray(sector?.flows) ? sector.flows : [];
+    return raw.map(normalizeFlowRecord).filter(Boolean);
+}
+
+function persistSectorFlowsToCache(sectorId, flows) {
+    const sectors = getSectors();
+    const i = sectors.findIndex(s => s && s.id === sectorId);
+    if (i === -1) return;
+    const copy = (flows || []).map(f => ({
+        id: String(f.id),
+        name: String(f.name || 'Flow'),
+        color: String(f.color || '#3388ff'),
+        radiusNm: Number.isFinite(Number(f.radiusNm)) && Number(f.radiusNm) > 0 ? Number(f.radiusNm) : 5,
+        lat: Number(f.lat),
+        lon: Number(f.lon),
+        subFlows: Array.isArray(f.subFlows) ? f.subFlows.map(sf => ({
+            id: String(sf.id),
+            name: String(sf.name || 'Sub-flow'),
+            route: String(sf.route || ''),
+            callsignLetters: String(sf.callsignLetters || ''),
+            adepAdesPairs: String(sf.adepAdesPairs || ''),
+            pelAlvRlvPairs: String(sf.pelAlvRlvPairs || ''),
+            departureProfile: !!sf.departureProfile
+        })) : []
+    })).filter(f => f.id && isFinite(f.lat) && isFinite(f.lon));
+    sectors[i] = { ...sectors[i], flows: copy };
+    if (currentEditingSector && currentEditingSector.id === sectorId) {
+        currentEditingSector = sectors[i];
+    }
+}
+
+function exerciseEditorNmToPixelRadiiAtLatLon(lat, lon, radiusNm) {
+    const p0 = exerciseEditorLatLonToCanvasXY(lat, lon);
+    if (!p0 || !isFinite(radiusNm) || radiusNm <= 0) return { rx: 6, ry: 6 };
+    const dLat = radiusNm / 60;
+    const lat1 = lat + dLat;
+    const p1 = exerciseEditorLatLonToCanvasXY(lat1, lon);
+    const ry = Math.max(2, Math.abs(p1.y - p0.y));
+    const c = Math.cos((lat * Math.PI) / 180);
+    const dLon = (c && Math.abs(c) > 1e-10) ? radiusNm / (60 * c) : radiusNm / 60;
+    const lon1 = lon + dLon;
+    const p2 = exerciseEditorLatLonToCanvasXY(lat, lon1);
+    const rx = Math.max(2, Math.abs(p2.x - p0.x));
+    return { rx, ry };
+}
+
+function drawExerciseEditorFlowsLayer(ctx) {
+    const flows = currentEditingFlows || [];
+    if (!flows.length) return;
+    flows.forEach(f => {
+        if (!f || !isFinite(f.lat) || !isFinite(f.lon)) return;
+        const xy = exerciseEditorLatLonToCanvasXY(f.lat, f.lon);
+        if (!xy) return;
+        const color = f.color || '#3388ff';
+        const rNm = Number.isFinite(f.radiusNm) && f.radiusNm > 0 ? f.radiusNm : 5;
+        const { rx, ry } = exerciseEditorNmToPixelRadiiAtLatLon(f.lat, f.lon, rNm);
+        ctx.save();
+        ctx.globalAlpha = 0.28;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.ellipse(xy.x, xy.y, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 0.85;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+        ctx.save();
+        ctx.fillStyle = 'rgba(40, 40, 40, 0.92)';
+        ctx.font = '12px Arial';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText(f.name || 'Flow', xy.x, xy.y + ry + 4);
+        ctx.restore();
+    });
+}
+
+function drawExerciseEditorFlowPickWaypointHighlight(ctx, waypoints) {
+    if ((!addFlowPickActive && !flowRepositionPickActive) || !flowMapPickHoverWpId) return;
+    const w = waypoints.find(wp => wp && wp.id === flowMapPickHoverWpId);
+    if (!w || !isFinite(w.latitude) || !isFinite(w.longitude)) return;
+    const xy = exerciseEditorLatLonToCanvasXY(w.latitude, w.longitude);
+    if (!xy) return;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 193, 7, 0.95)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(xy.x, xy.y, 12, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+}
+
+function cancelFlowRepositionPick() {
+    flowRepositionPickActive = false;
+    flowRepositionTargetFlowId = null;
+    flowMapPickHoverWpId = null;
+    addFlowPickHoverRaf = null;
+    const hint = document.getElementById('editExerciseAddFlowHint');
+    if (hint) {
+        hint.textContent = hint.dataset.defaultHint || 'Select a position on the map with middle-click where the flow will be located.';
+        hint.style.display = 'none';
+    }
+    try { drawExerciseEditorCanvas(); } catch (e) {}
+}
+
+function cancelAddFlowPickMode() {
+    addFlowPickActive = false;
+    flowMapPickHoverWpId = null;
+    addFlowPickHoverRaf = null;
+    pendingFlowPickLat = null;
+    pendingFlowPickLon = null;
+    flowDetailsModalMode = 'add';
+    flowDetailsEditingId = null;
+    cancelFlowRepositionPick();
+    try {
+        if (document.getElementById('addFlowDetailsModal')?.classList.contains('active')) {
+            closeModal('addFlowDetailsModal');
+        }
+    } catch (e) {}
+    try {
+        if (document.getElementById('saveFlowsPackageModal')?.classList.contains('active')) {
+            closeModal('saveFlowsPackageModal');
+        }
+    } catch (e) {}
+    try {
+        if (document.getElementById('createSubFlowModal')?.classList.contains('active')) {
+            closeModal('createSubFlowModal');
+        }
+    } catch (e) {}
+    try {
+        if (document.getElementById('flowDetailsReadModal')?.classList.contains('active')) {
+            closeModal('flowDetailsReadModal');
+        }
+    } catch (e) {}
+    try {
+        if (document.getElementById('deleteFlowConfirmModal')?.classList.contains('active')) {
+            closeModal('deleteFlowConfirmModal');
+        }
+    } catch (e) {}
+    try {
+        if (document.getElementById('deleteSubFlowConfirmModal')?.classList.contains('active')) {
+            closeModal('deleteSubFlowConfirmModal');
+        }
+    } catch (e) {}
+    deleteFlowPendingId = null;
+    deleteSubFlowPendingId = null;
+    resetCreateSubFlowModalMode();
+    flowDetailsReadModalFlowId = null;
+    const btn = document.getElementById('editExerciseAddFlowBtn');
+    if (btn) btn.classList.remove('add-flow-pick-active');
+    const hint = document.getElementById('editExerciseAddFlowHint');
+    if (hint) {
+        hint.textContent = hint.dataset.defaultHint || 'Select a position on the map with middle-click where the flow will be located.';
+        hint.style.display = 'none';
+    }
+    try { drawExerciseEditorCanvas(); } catch (e) {}
+}
+
+function toggleAddFlowPickMode() {
+    if (!currentEditingExerciseId || !currentEditingSectorId) return;
+    if (flowRepositionPickActive) {
+        cancelFlowRepositionPick();
+    }
+    if (addFlowPickActive) {
+        cancelAddFlowPickMode();
+        return;
+    }
+    if (!currentEditingSector) {
+        alert('No airspace loaded for this exercise.');
+        return;
+    }
+    if (!document.getElementById('editExerciseModal')?.classList.contains('active')) return;
+    addFlowPickActive = true;
+    const btn = document.getElementById('editExerciseAddFlowBtn');
+    if (btn) btn.classList.add('add-flow-pick-active');
+    const hint = document.getElementById('editExerciseAddFlowHint');
+    if (hint) {
+        hint.textContent = hint.dataset.defaultHint || 'Select a position on the map with middle-click where the flow will be located.';
+        hint.style.display = 'block';
+    }
+    try { drawExerciseEditorCanvas(); } catch (e) {}
+}
+
+function resetAfterFlowDetailsSave() {
+    addFlowPickActive = false;
+    flowRepositionPickActive = false;
+    flowRepositionTargetFlowId = null;
+    flowMapPickHoverWpId = null;
+    pendingFlowPickLat = null;
+    pendingFlowPickLon = null;
+    flowDetailsModalMode = 'add';
+    flowDetailsEditingId = null;
+    const btn = document.getElementById('editExerciseAddFlowBtn');
+    if (btn) btn.classList.remove('add-flow-pick-active');
+    const hint = document.getElementById('editExerciseAddFlowHint');
+    if (hint) {
+        hint.textContent = hint.dataset.defaultHint || 'Select a position on the map with middle-click where the flow will be located.';
+        hint.style.display = 'none';
+    }
+    try { drawExerciseEditorCanvas(); } catch (e) {}
+}
+
+function openAddFlowDetailsModal(lat, lon) {
+    pendingFlowPickLat = lat;
+    pendingFlowPickLon = lon;
+    addFlowPickActive = false;
+    flowDetailsModalMode = 'add';
+    flowDetailsEditingId = null;
+    const btn = document.getElementById('editExerciseAddFlowBtn');
+    if (btn) btn.classList.remove('add-flow-pick-active');
+    const hint = document.getElementById('editExerciseAddFlowHint');
+    if (hint) hint.style.display = 'none';
+    const n = currentEditingFlows.length + 1;
+    const nameEl = document.getElementById('addFlowNameInput');
+    const colorEl = document.getElementById('addFlowColorInput');
+    const radEl = document.getElementById('addFlowRadiusNmInput');
+    if (nameEl) nameEl.value = `Flow ${n}`;
+    if (colorEl) colorEl.value = '#3388ff';
+    if (radEl) radEl.value = '5';
+    const titleEl = document.getElementById('addFlowDetailsTitle');
+    if (titleEl) titleEl.textContent = 'New flow';
+    const confirmBtn = document.getElementById('addFlowDetailsConfirmBtn');
+    if (confirmBtn) confirmBtn.textContent = 'Add';
+    const repBtn = document.getElementById('addFlowDetailsRepositionBtn');
+    if (repBtn) repBtn.style.display = 'none';
+    openModal('addFlowDetailsModal');
+    setTimeout(() => nameEl?.focus(), 50);
+}
+
+function openFlowDetailsModalForEdit(flowId) {
+    const flow = currentEditingFlows.find(f => f && f.id === flowId);
+    if (!flow) return;
+    flowDetailsModalMode = 'edit';
+    flowDetailsEditingId = flowId;
+    pendingFlowPickLat = flow.lat;
+    pendingFlowPickLon = flow.lon;
+    const titleEl = document.getElementById('addFlowDetailsTitle');
+    if (titleEl) titleEl.textContent = 'Edit flow';
+    const confirmBtn = document.getElementById('addFlowDetailsConfirmBtn');
+    if (confirmBtn) confirmBtn.textContent = 'Save';
+    const repBtn = document.getElementById('addFlowDetailsRepositionBtn');
+    if (repBtn) repBtn.style.display = '';
+    document.getElementById('addFlowNameInput').value = flow.name || 'Flow';
+    const col = (flow.color && /^#[0-9A-Fa-f]{6}$/.test(String(flow.color))) ? String(flow.color) : '#3388ff';
+    document.getElementById('addFlowColorInput').value = col;
+    document.getElementById('addFlowRadiusNmInput').value = String(Number.isFinite(flow.radiusNm) && flow.radiusNm > 0 ? flow.radiusNm : 5);
+    openModal('addFlowDetailsModal');
+    setTimeout(() => document.getElementById('addFlowNameInput')?.focus(), 50);
+}
+
+function renderFlowDetailsSubFlowsList(flowId) {
+    const container = document.getElementById('flowDetailsSubFlowsList');
+    if (!container) return;
+    const flow = currentEditingFlows.find(f => f && f.id === flowId);
+    const list = flow && Array.isArray(flow.subFlows) ? flow.subFlows : [];
+    if (!list.length) {
+        container.innerHTML = '<div class="empty-state-text" style="font-size:0.85rem;padding:0.25rem 0;">No sub-flows yet.</div>';
+        return;
+    }
+    container.innerHTML = list.map(sf => {
+        const name = (sf.name || 'Sub-flow').toString();
+        const n = escapeHtml(name);
+        const sid = escapeHtml(sf.id);
+        return `<div class="flow-subflow-list-item">
+            <div class="flow-subflow-list-item-row">
+                <span class="flow-subflow-list-item-name">${n}</span>
+            </div>
+            <div class="flow-subflow-list-actions">
+                <button type="button" class="btn btn-tertiary subflow-action-btn" data-subflow-action="edit" data-subflow-id="${sid}">Edit</button>
+                <button type="button" class="btn btn-danger subflow-action-btn" data-subflow-action="delete" data-subflow-id="${sid}">Delete</button>
+            </div>
+        </div>`;
+    }).join('');
+}
+
+function openFlowDetailsReadModal(flowId) {
+    const flow = currentEditingFlows.find(f => f && f.id === flowId);
+    if (!flow) return;
+    flowDetailsReadModalFlowId = flowId;
+    renderFlowDetailsSubFlowsList(flowId);
+    openModal('flowDetailsReadModal');
+}
+
+function applyCreateSubFlowModalTitleForMode() {
+    const titleEl = document.getElementById('createSubFlowModalTitle');
+    const addBtn = document.getElementById('createSubFlowAddBtn');
+    if (createSubFlowModalMode === 'edit') {
+        if (titleEl) titleEl.textContent = 'Edit Sub-Flow';
+        if (addBtn) addBtn.textContent = 'Save';
+    } else {
+        if (titleEl) titleEl.textContent = 'Create Sub-Flow';
+        if (addBtn) addBtn.textContent = 'ADD';
+    }
+}
+
+function resetCreateSubFlowModalMode() {
+    createSubFlowModalMode = 'create';
+    createSubFlowEditingId = null;
+    applyCreateSubFlowModalTitleForMode();
+}
+
+const SUBFLOW_VALIDATED_INPUT_IDS = [
+    'subFlowNameInput',
+    'subFlowRouteInput',
+    'subFlowCallsignLettersInput',
+    'subFlowAdepAdesPairsInput',
+    'subFlowPelAlvRlvPairsInput'
+];
+
+function clearSubFlowFormValidation() {
+    SUBFLOW_VALIDATED_INPUT_IDS.forEach(id => {
+        document.getElementById(id)?.classList.remove('form-input--invalid');
+    });
+}
+
+function markSubFlowFieldsInvalid(ids) {
+    [...new Set(ids)].forEach(id => document.getElementById(id)?.classList.add('form-input--invalid'));
+}
+
+/**
+ * Validates all sub-flow fields (mandatory + format). Marks invalid inputs red and alerts.
+ * @returns {{ name: string, route: string, callsignLetters: string, adepAdesPairs: string, pelAlvRlvPairs: string, departureProfile: boolean }|null}
+ */
+function validateSubFlowFormAndGetData() {
+    clearSubFlowFormValidation();
+    const issues = [];
+
+    const name = (document.getElementById('subFlowNameInput')?.value || '').trim();
+    if (!name) {
+        issues.push({ id: 'subFlowNameInput', msg: 'Name of sub-flow is required.' });
+    } else if (name.length > 120) {
+        issues.push({ id: 'subFlowNameInput', msg: 'Name must be 120 characters or fewer.' });
+    }
+
+    const route = (document.getElementById('subFlowRouteInput')?.value || '').trim();
+    if (!route) {
+        issues.push({ id: 'subFlowRouteInput', msg: 'Route is required. Enter a route or use Pick on Map.' });
+    } else {
+        const sector = currentEditingSector;
+        if (sector && Array.isArray(sector.waypoints) && Array.isArray(sector.routes)) {
+            const { error, points } = computeExerciseRoutePoints(route, sector.waypoints, sector.routes);
+            if (error) {
+                issues.push({ id: 'subFlowRouteInput', msg: `Route is invalid for this airspace: ${error}` });
+            } else if (!points || !points.length) {
+                issues.push({ id: 'subFlowRouteInput', msg: 'Route must resolve to at least one track point in this airspace.' });
+            }
+        } else {
+            issues.push({ id: 'subFlowRouteInput', msg: 'Cannot validate route — no airspace data loaded. Open Edit Exercise for this sector first.' });
+        }
+    }
+
+    let callsignNormalized = '';
+    const csRaw = (document.getElementById('subFlowCallsignLettersInput')?.value || '').trim();
+    if (!csRaw) {
+        issues.push({
+            id: 'subFlowCallsignLettersInput',
+            msg: 'Callsigns are required. Use letter-only groups (no digits), separated by commas. Example: ETD, UAE, FAD.'
+        });
+    } else {
+        const csTokens = csRaw.split(',').map(s => s.trim()).filter(Boolean);
+        if (!csTokens.length) {
+            issues.push({
+                id: 'subFlowCallsignLettersInput',
+                msg: 'Enter at least one callsign letter group, separated by commas.'
+            });
+        } else {
+            let csBad = false;
+            for (const t of csTokens) {
+                if (!/^[A-Za-z]+$/.test(t)) {
+                    csBad = true;
+                    break;
+                }
+            }
+            if (csBad) {
+                issues.push({
+                    id: 'subFlowCallsignLettersInput',
+                    msg: 'Each callsign must use letters only (no digits or spaces). Separate groups with commas. Example: ETD, UAE.'
+                });
+            } else {
+                callsignNormalized = csTokens.map(t => t.toUpperCase()).join(', ');
+            }
+        }
+    }
+
+    let pairsNormalized = '';
+    const pairsRaw = (document.getElementById('subFlowAdepAdesPairsInput')?.value || '').trim();
+    if (!pairsRaw) {
+        issues.push({
+            id: 'subFlowAdepAdesPairsInput',
+            msg: 'ADEP and ADES pairs are required. Example: OBBI OMDB, OTHH OBBI (comma between pairs; space between ADEP and ADES).'
+        });
+    } else {
+        const pairSegs = pairsRaw.split(',').map(s => s.trim()).filter(Boolean);
+        if (!pairSegs.length) {
+            issues.push({
+                id: 'subFlowAdepAdesPairsInput',
+                msg: 'Enter at least one ADEP ADES pair.'
+            });
+        } else {
+            const normPairs = [];
+            let pairsBad = false;
+            for (const seg of pairSegs) {
+                const parts = seg.split(/\s+/).filter(Boolean);
+                if (parts.length !== 2) {
+                    issues.push({
+                        id: 'subFlowAdepAdesPairsInput',
+                        msg: 'Each pair must be exactly two ICAO codes (ADEP then ADES), separated by a space. Example: OBBI OMDB.'
+                    });
+                    pairsBad = true;
+                    break;
+                }
+                for (const p of parts) {
+                    const u = p.toUpperCase();
+                    if (!/^[A-Z]{4}$/.test(u)) {
+                        issues.push({
+                            id: 'subFlowAdepAdesPairsInput',
+                            msg: 'Each airport code must be exactly 4 letters (ICAO). Example: OBBI OMDB.'
+                        });
+                        pairsBad = true;
+                        break;
+                    }
+                }
+                if (pairsBad) break;
+                normPairs.push(`${parts[0].toUpperCase()} ${parts[1].toUpperCase()}`);
+            }
+            if (!pairsBad) pairsNormalized = normPairs.join(', ');
+        }
+    }
+
+    let pelNormalized = '';
+    const pelRaw = (document.getElementById('subFlowPelAlvRlvPairsInput')?.value || '').trim();
+    if (!pelRaw) {
+        issues.push({
+            id: 'subFlowPelAlvRlvPairsInput',
+            msg: 'PEL ALV RLV triplets are required. Example: 350 330 370, 310 310 310 (comma separates each triplet).'
+        });
+    } else {
+        const tripSegs = pelRaw.split(',').map(s => s.trim()).filter(Boolean);
+        if (!tripSegs.length) {
+            issues.push({
+                id: 'subFlowPelAlvRlvPairsInput',
+                msg: 'Enter at least one PEL ALV RLV triplet.'
+            });
+        } else {
+            const normTrips = [];
+            let pelBad = false;
+            for (const seg of tripSegs) {
+                const parts = seg.split(/\s+/).filter(Boolean);
+                if (parts.length !== 3) {
+                    issues.push({
+                        id: 'subFlowPelAlvRlvPairsInput',
+                        msg: 'Each entry must be exactly three flight levels: PEL, ALV, then RLV, separated by spaces. Example: 350 330 370.'
+                    });
+                    pelBad = true;
+                    break;
+                }
+                for (const p of parts) {
+                    if (!/^\d{1,3}$/.test(p)) {
+                        issues.push({
+                            id: 'subFlowPelAlvRlvPairsInput',
+                            msg: 'Each flight level must be a whole number (1–3 digits). Example: 350 330 370.'
+                        });
+                        pelBad = true;
+                        break;
+                    }
+                    const n = parseInt(p, 10);
+                    if (n < 0 || n > 500) {
+                        issues.push({
+                            id: 'subFlowPelAlvRlvPairsInput',
+                            msg: 'Each flight level must be between 0 and 500.'
+                        });
+                        pelBad = true;
+                        break;
+                    }
+                }
+                if (pelBad) break;
+                normTrips.push(parts.join(' '));
+            }
+            if (!pelBad) pelNormalized = normTrips.join(', ');
+        }
+    }
+
+    const departureProfile = !!document.getElementById('subFlowDepartureProfile')?.checked;
+
+    if (issues.length) {
+        markSubFlowFieldsInvalid(issues.map(i => i.id));
+        alert('Please correct the highlighted fields:\n\n' + issues.map(i => '• ' + i.msg).join('\n'));
+        document.getElementById(issues[0].id)?.focus();
+        return null;
+    }
+
+    return {
+        name,
+        route,
+        callsignLetters: callsignNormalized,
+        adepAdesPairs: pairsNormalized,
+        pelAlvRlvPairs: pelNormalized,
+        departureProfile
+    };
+}
+
+function openCreateSubFlowModal() {
+    if (!flowDetailsReadModalFlowId) {
+        alert('Open Flow details first.');
+        return;
+    }
+    resetCreateSubFlowModalMode();
+    const form = document.getElementById('createSubFlowForm');
+    if (form) form.reset();
+    document.getElementById('subFlowRouteInput').value = '';
+    clearSubFlowFormValidation();
+    applyCreateSubFlowModalTitleForMode();
+    openModal('createSubFlowModal');
+    setTimeout(() => document.getElementById('subFlowNameInput')?.focus(), 50);
+}
+
+function openEditSubFlowModal(subFlowId) {
+    const parentId = flowDetailsReadModalFlowId;
+    if (!parentId || !subFlowId) return;
+    const flow = currentEditingFlows.find(f => f && f.id === parentId);
+    const sf = flow && Array.isArray(flow.subFlows) ? flow.subFlows.find(s => s && s.id === subFlowId) : null;
+    if (!sf) return;
+    createSubFlowModalMode = 'edit';
+    createSubFlowEditingId = subFlowId;
+    clearSubFlowFormValidation();
+    document.getElementById('subFlowNameInput').value = sf.name || '';
+    document.getElementById('subFlowRouteInput').value = sf.route || '';
+    document.getElementById('subFlowCallsignLettersInput').value = sf.callsignLetters || '';
+    document.getElementById('subFlowAdepAdesPairsInput').value = sf.adepAdesPairs || '';
+    document.getElementById('subFlowPelAlvRlvPairsInput').value = sf.pelAlvRlvPairs || '';
+    const dep = document.getElementById('subFlowDepartureProfile');
+    if (dep) dep.checked = !!sf.departureProfile;
+    applyCreateSubFlowModalTitleForMode();
+    openModal('createSubFlowModal');
+    setTimeout(() => document.getElementById('subFlowNameInput')?.focus(), 50);
+}
+
+function confirmCreateSubFlow() {
+    const parentId = flowDetailsReadModalFlowId;
+    if (!parentId || !currentEditingSectorId) return;
+    const data = validateSubFlowFormAndGetData();
+    if (!data) return;
+    const { name, route, callsignLetters, adepAdesPairs, pelAlvRlvPairs, departureProfile } = data;
+    const idx = currentEditingFlows.findIndex(f => f && f.id === parentId);
+    if (idx === -1) return;
+    const flow = currentEditingFlows[idx];
+    const nextSubs = Array.isArray(flow.subFlows) ? flow.subFlows.slice() : [];
+
+    if (createSubFlowModalMode === 'edit' && createSubFlowEditingId) {
+        const si = nextSubs.findIndex(s => s && s.id === createSubFlowEditingId);
+        if (si === -1) return;
+        nextSubs[si] = {
+            ...nextSubs[si],
+            name,
+            route,
+            callsignLetters,
+            adepAdesPairs,
+            pelAlvRlvPairs,
+            departureProfile
+        };
+    } else {
+        const sub = {
+            id: Date.now().toString() + Math.random().toString(16).slice(2),
+            name,
+            route,
+            callsignLetters,
+            adepAdesPairs,
+            pelAlvRlvPairs,
+            departureProfile
+        };
+        nextSubs.push(sub);
+    }
+
+    currentEditingFlows[idx] = { ...flow, subFlows: nextSubs };
+    persistSectorFlowsToCache(currentEditingSectorId, currentEditingFlows);
+    closeModal('createSubFlowModal');
+    clearSubFlowFormValidation();
+    resetCreateSubFlowModalMode();
+    renderFlowDetailsSubFlowsList(parentId);
+}
+
+function openDeleteSubFlowConfirm(subFlowId) {
+    const parentId = flowDetailsReadModalFlowId;
+    if (!parentId) return;
+    const flow = currentEditingFlows.find(f => f && f.id === parentId);
+    const sf = flow && Array.isArray(flow.subFlows) ? flow.subFlows.find(s => s && s.id === subFlowId) : null;
+    if (!sf) return;
+    deleteSubFlowPendingId = subFlowId;
+    const msg = document.getElementById('deleteSubFlowConfirmMessage');
+    if (msg) msg.textContent = `Do you want to delete Sub-flow "${sf.name || 'Sub-flow'}"?`;
+    openModal('deleteSubFlowConfirmModal');
+}
+
+function confirmDeleteSubFlow() {
+    const parentId = flowDetailsReadModalFlowId;
+    if (!parentId || !deleteSubFlowPendingId || !currentEditingSectorId) {
+        closeModal('deleteSubFlowConfirmModal');
+        deleteSubFlowPendingId = null;
+        return;
+    }
+    const idx = currentEditingFlows.findIndex(f => f && f.id === parentId);
+    if (idx === -1) {
+        closeModal('deleteSubFlowConfirmModal');
+        deleteSubFlowPendingId = null;
+        return;
+    }
+    const flow = currentEditingFlows[idx];
+    const nextSubs = (Array.isArray(flow.subFlows) ? flow.subFlows : []).filter(s => s && s.id !== deleteSubFlowPendingId);
+    currentEditingFlows[idx] = { ...flow, subFlows: nextSubs };
+    persistSectorFlowsToCache(currentEditingSectorId, currentEditingFlows);
+    deleteSubFlowPendingId = null;
+    closeModal('deleteSubFlowConfirmModal');
+    renderFlowDetailsSubFlowsList(parentId);
+}
+
+/** After sub-flow route pick (finish or cancel): Flow details underneath, Create Sub-Flow on top (z-index). */
+function reopenFlowDetailsAndCreateSubFlowModals() {
+    const fid = flowDetailsReadModalFlowId;
+    if (fid) {
+        openFlowDetailsReadModal(fid);
+    }
+    applyCreateSubFlowModalTitleForMode();
+    openModal('createSubFlowModal');
+}
+
+function startSubFlowRoutePickOnMap() {
+    if (!currentEditingSector) {
+        alert('No airspace loaded for this exercise.');
+        return;
+    }
+    if (!document.getElementById('editExerciseModal')?.classList.contains('active')) {
+        alert('Open Edit Exercise first so the map is visible.');
+        return;
+    }
+    if (!flowDetailsReadModalFlowId) {
+        alert('Flow context missing. Open Flow details again.');
+        return;
+    }
+    addFlightRoutePickReturnModal = 'subFlow';
+    hideExerciseEditorRouteDisambigPanel();
+    hideAddFlightRoutePickContextMenu();
+    addFlightRoutePickActive = true;
+    addFlightRoutePickSequence = [];
+    clearExerciseEditorAddFlightRoutePickPending();
+    addFlightRoutePickHoverWpId = null;
+    addFlightRoutePickHoverRouteIds = [];
+    const banner = document.getElementById('addFlightRoutePickBanner');
+    if (banner) banner.style.display = 'block';
+    closeModal('createSubFlowModal');
+    closeModal('flowDetailsReadModal');
+    setTimeout(() => {
+        initExerciseEditorCanvas();
+        try { drawExerciseEditorCanvas(); } catch (e) {}
+    }, 80);
+}
+
+function startFlowRepositionFromEditModal() {
+    if (flowDetailsModalMode !== 'edit' || !flowDetailsEditingId) return;
+    const id = flowDetailsEditingId;
+    closeModal('addFlowDetailsModal');
+    flowRepositionPickActive = true;
+    flowRepositionTargetFlowId = id;
+    const hint = document.getElementById('editExerciseAddFlowHint');
+    if (hint) {
+        hint.textContent = 'Middle-click on the map to set the new position for this flow.';
+        hint.style.display = 'block';
+    }
+    try { drawExerciseEditorCanvas(); } catch (e) {}
+}
+
+function openDeleteFlowConfirm(flowId) {
+    const flow = currentEditingFlows.find(f => f && f.id === flowId);
+    if (!flow) return;
+    deleteFlowPendingId = flowId;
+    const msg = document.getElementById('deleteFlowConfirmMessage');
+    if (msg) msg.textContent = `Delete Flow "${flow.name || 'Flow'}"?`;
+    openModal('deleteFlowConfirmModal');
+}
+
+function confirmDeleteFlow() {
+    if (!deleteFlowPendingId || !currentEditingSectorId) {
+        closeModal('deleteFlowConfirmModal');
+        deleteFlowPendingId = null;
+        return;
+    }
+    const id = deleteFlowPendingId;
+    currentEditingFlows = currentEditingFlows.filter(f => f && f.id !== id);
+    persistSectorFlowsToCache(currentEditingSectorId, currentEditingFlows);
+    deleteFlowPendingId = null;
+    closeModal('deleteFlowConfirmModal');
+    renderEditExerciseExistingFlowsList();
+    try { drawExerciseEditorCanvas(); } catch (e) {}
+}
+
+function closeAddFlowDetailsModalOnly() {
+    closeModal('addFlowDetailsModal');
+}
+
+function confirmAddFlowFromDetailsModal() {
+    const nameRaw = document.getElementById('addFlowNameInput')?.value;
+    const name = (nameRaw || '').trim() || 'Flow';
+    let color = (document.getElementById('addFlowColorInput')?.value || '#3388ff').trim();
+    if (!/^#[0-9A-Fa-f]{6}$/.test(color)) color = '#3388ff';
+    const radiusRaw = parseFloat(document.getElementById('addFlowRadiusNmInput')?.value);
+    const radiusNm = Number.isFinite(radiusRaw) && radiusRaw > 0 ? radiusRaw : 5;
+
+    if (flowDetailsModalMode === 'edit' && flowDetailsEditingId) {
+        if (!currentEditingSectorId) {
+            closeAddFlowDetailsModalOnly();
+            resetAfterFlowDetailsSave();
+            return;
+        }
+        const idx = currentEditingFlows.findIndex(f => f && f.id === flowDetailsEditingId);
+        if (idx === -1) {
+            closeAddFlowDetailsModalOnly();
+            resetAfterFlowDetailsSave();
+            return;
+        }
+        const prev = currentEditingFlows[idx];
+        const lat = pendingFlowPickLat;
+        const lon = pendingFlowPickLon;
+        const latF = isFinite(lat) && isFinite(lon) ? lat : prev.lat;
+        const lonF = isFinite(lat) && isFinite(lon) ? lon : prev.lon;
+        currentEditingFlows[idx] = {
+            ...prev,
+            name,
+            color,
+            radiusNm,
+            lat: latF,
+            lon: lonF
+        };
+        persistSectorFlowsToCache(currentEditingSectorId, currentEditingFlows);
+        closeAddFlowDetailsModalOnly();
+        resetAfterFlowDetailsSave();
+        renderEditExerciseExistingFlowsList();
+        try { drawExerciseEditorCanvas(); } catch (e) {}
+        return;
+    }
+
+    const lat = pendingFlowPickLat;
+    const lon = pendingFlowPickLon;
+    if (lat == null || lon == null || !currentEditingSectorId) {
+        closeAddFlowDetailsModalOnly();
+        resetAfterFlowDetailsSave();
+        return;
+    }
+    const id = Date.now().toString() + Math.random().toString(16).slice(2);
+    const flow = { id, name, color, radiusNm, lat, lon, subFlows: [] };
+    currentEditingFlows.push(flow);
+    persistSectorFlowsToCache(currentEditingSectorId, currentEditingFlows);
+    closeAddFlowDetailsModalOnly();
+    resetAfterFlowDetailsSave();
+    renderEditExerciseExistingFlowsList();
+    try { drawExerciseEditorCanvas(); } catch (e) {}
+}
+
+function openSaveFlowsPackageModal() {
+    if (!currentEditingSectorId || !currentEditingExerciseId) {
+        alert('Select an airspace and exercise first.');
+        return;
+    }
+    if (!currentEditingFlows.length) {
+        alert('Create at least one flow before saving.');
+        return;
+    }
+    const input = document.getElementById('saveFlowsPackageNameInput');
+    if (input) input.value = '';
+    openModal('saveFlowsPackageModal');
+    setTimeout(() => input?.focus(), 50);
+}
+
+function clearEditingFlowsAfterLibrarySave() {
+    currentEditingFlows = [];
+    if (currentEditingSectorId) {
+        persistSectorFlowsToCache(currentEditingSectorId, []);
+        saveSectors(getSectors());
+    }
+    cancelAddFlowPickMode();
+    exitEditExerciseCreateFlowsView();
+    renderEditExerciseExistingFlowsList();
+    try { drawExerciseEditorCanvas(); } catch (e) {}
+}
+
+async function confirmSaveFlowsPackage() {
+    const name = (document.getElementById('saveFlowsPackageNameInput')?.value || '').trim();
+    if (!name) {
+        alert('Enter a name for this flows package.');
+        return;
+    }
+    if (!currentEditingSectorId || !currentEditingExerciseId) {
+        alert('Select an airspace and exercise first.');
+        return;
+    }
+    if (!currentEditingFlows.length) {
+        alert('Create at least one flow before saving.');
+        return;
+    }
+    const sector = getSectors().find(s => s && s.id === currentEditingSectorId);
+    const sectorName = (sector && sector.name) ? String(sector.name) : '';
+    const snapshot = cloneFlowsForLibrary(currentEditingFlows);
+    try {
+        const res = await fetch('/api/flows', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                append: {
+                    packageName: name,
+                    sectorId: currentEditingSectorId,
+                    sectorName,
+                    flows: snapshot
+                }
+            })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!data.ok) {
+            alert((data && data.error) ? String(data.error) : 'Could not save flows package.');
+            return;
+        }
+        if (Array.isArray(data.flows)) serverFlowsLibraryCache = data.flows;
+        else await loadFlowsLibraryFromServer();
+        closeModal('saveFlowsPackageModal');
+        const inp = document.getElementById('saveFlowsPackageNameInput');
+        if (inp) inp.value = '';
+        clearEditingFlowsAfterLibrarySave();
+        alert(`Flows saved as “${name}”. The Create Flows editor has been cleared.`);
+    } catch (e) {
+        alert('Could not save flows package.');
+    }
+}
 
 function normalizeCallsign(cs) {
     return (cs || '').trim().toUpperCase();
@@ -1196,7 +2173,7 @@ function populateEditExerciseSectorSelect() {
     const exerciseSelect = document.getElementById('editExerciseSelect');
     if (!select || !exerciseSelect) return;
     const sectors = getSectors();
-    select.innerHTML = '<option value="">-- Select Sector --</option>';
+    select.innerHTML = '<option value="">Select an Airspace</option>';
     sectors.forEach(s => {
         const opt = document.createElement('option');
         opt.value = s.id;
@@ -1222,29 +2199,75 @@ function populateEditExerciseSelect(sectorId) {
 }
 
 function setEditExerciseButtonsEnabled(enabled) {
-    ['addFlightBtn', 'addMultipleFlightsBtn', 'saveExerciseBtn'].forEach(id => {
+    ['addFlightBtn', 'addMultipleFlightsBtn', 'exerciseCreateFlowsBtn', 'exerciseLoadFlowsBtn', 'saveExerciseBtn'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.disabled = !enabled;
     });
+}
+
+function exitEditExerciseCreateFlowsView() {
+    cancelAddFlowPickMode();
+    const main = document.getElementById('editExerciseSidebarMain');
+    const cf = document.getElementById('editExerciseSidebarCreateFlows');
+    if (main) {
+        main.style.display = '';
+    }
+    if (cf) cf.style.display = 'none';
+}
+
+function enterEditExerciseCreateFlowsView() {
+    const main = document.getElementById('editExerciseSidebarMain');
+    const cf = document.getElementById('editExerciseSidebarCreateFlows');
+    if (main) main.style.display = 'none';
+    if (cf) cf.style.display = 'flex';
+    renderEditExerciseExistingFlowsList();
+}
+
+function renderEditExerciseExistingFlowsList() {
+    const container = document.getElementById('exerciseFlowsListContainer');
+    if (!container) return;
+    if (!currentEditingFlows.length) {
+        container.innerHTML = `
+            <div class="empty-state" style="padding: 0.25rem 0;">
+                <div class="empty-state-text" style="font-size: 0.85rem;">No flows yet. Click ADD Flow.</div>
+            </div>
+        `;
+        return;
+    }
+    container.innerHTML = currentEditingFlows.map(f => {
+        const name = (f.name || 'Flow').toString();
+        const c = (f.color && /^#[0-9A-Fa-f]{6}$/.test(String(f.color))) ? String(f.color) : '#3388ff';
+        const fid = escapeHtml(f.id);
+        return `<div class="exercise-flow-list-item" data-flow-id="${fid}">
+            <div class="exercise-flow-list-item-row">
+                <span class="exercise-flow-color-dot" style="background:${escapeHtml(c)}"></span>
+                <span class="exercise-flow-list-name">${escapeHtml(name)}</span>
+            </div>
+            <div class="exercise-flow-list-actions">
+                <button type="button" class="btn btn-tertiary exercise-flow-action-btn" data-flow-action="details" data-flow-id="${fid}">Details</button>
+                <button type="button" class="btn btn-tertiary exercise-flow-action-btn" data-flow-action="edit" data-flow-id="${fid}">Edit</button>
+                <button type="button" class="btn btn-danger exercise-flow-action-btn" data-flow-action="delete" data-flow-id="${fid}">Delete</button>
+            </div>
+        </div>`;
+    }).join('');
 }
 
 function openEditExerciseModal() {
     currentEditingExerciseId = null;
     currentEditingSectorId = null;
     currentEditingFlights = [];
+    currentEditingFlows = [];
     currentEditingSector = null;
+    exercisePreviewLabelOffsetsByAircraftId = {};
+    exercisePreviewLabelZOrder = [];
+    exercisePreviewTracksCache = { sig: '', tracks: null };
+    exercisePreviewIsDraggingLabel = false;
+    exercisePreviewDraggingAircraftId = null;
+    exitEditExerciseCreateFlowsView();
     setEditExerciseButtonsEnabled(false);
     populateEditExerciseSectorSelect();
 
-    const flightsContainer = document.getElementById('exerciseFlightsContainer');
-    if (flightsContainer) {
-        flightsContainer.innerHTML = `
-            <div class="empty-state">
-                <div class="empty-state-icon">📭</div>
-                <div class="empty-state-text">Select an exercise to start adding flights.</div>
-            </div>
-        `;
-    }
+    renderExerciseFlightsList();
 
     openModal('editExerciseModal');
 
@@ -1255,6 +2278,22 @@ function openEditExerciseModal() {
     }, 100);
 }
 
+/** Open Edit Exercise and load a specific exercise (e.g. after creating one). */
+function openEditExerciseModalWithSectorAndExercise(sectorId, exerciseId) {
+    if (!sectorId || !exerciseId) return;
+    openEditExerciseModal();
+    setTimeout(function() {
+        const secSel = document.getElementById('editExerciseSectorSelect');
+        const exSel = document.getElementById('editExerciseSelect');
+        if (!secSel || !exSel) return;
+        secSel.value = sectorId;
+        populateEditExerciseSelect(sectorId);
+        exSel.disabled = false;
+        exSel.value = exerciseId;
+        loadExerciseForEditing(exerciseId);
+    }, 150);
+}
+
 function loadExerciseForEditing(exerciseId) {
     const exercises = getExercises();
     const exercise = exercises.find(ex => ex && ex.id === exerciseId);
@@ -1262,7 +2301,7 @@ function loadExerciseForEditing(exerciseId) {
     const sectors = getSectors();
     const sector = sectors.find(s => s && s.id === exercise.sectorId);
     if (!sector) {
-        alert('Sector not found for this exercise');
+        alert('Airspace not found for this exercise');
         return;
     }
 
@@ -1270,6 +2309,10 @@ function loadExerciseForEditing(exerciseId) {
     currentEditingSectorId = sector.id;
     currentEditingSector = sector;
     currentEditingFlights = Array.isArray(exercise.flights) ? exercise.flights.map(f => ({ ...f })) : [];
+    currentEditingFlows = normalizeFlowsFromSector(sector);
+    exercisePreviewLabelOffsetsByAircraftId = {};
+    exercisePreviewLabelZOrder = [];
+    exercisePreviewTracksCache = { sig: '', tracks: null };
     initNewCallsignCounter();
 
     document.getElementById('editExerciseTitle').textContent = `Edit Exercise: ${exercise.name} - ${sector.name}`;
@@ -1294,31 +2337,646 @@ function formatFlightLine(f) {
     ].join(' ');
 }
 
+function updateExerciseFlightsSectionCount() {
+    const el = document.getElementById('exerciseFlightsCount');
+    if (!el) return;
+    const n = currentEditingExerciseId ? currentEditingFlights.length : 0;
+    el.textContent = `(${n})`;
+    updateExerciseFlightsAllListedLinkState();
+}
+
+function updateExerciseFlightsAllListedLinkState() {
+    const enabled = !!(currentEditingExerciseId && currentEditingFlights.length > 0);
+    const link = document.getElementById('exerciseFlightsAllListedLink');
+    if (link) link.disabled = !enabled;
+    const exportBtn = document.getElementById('exerciseFlightsExportBtn');
+    if (exportBtn) exportBtn.disabled = !enabled;
+}
+
+const FLIGHT_PLAN_CSV_HEADERS = [
+    'Callsign (no spaces)',
+    'Aircraft Type',
+    'ADEP',
+    'ADES',
+    'Departure',
+    'Route (space-separated)',
+    'Spawn time (s)',
+    'PEL',
+    'ALV',
+    'RLV'
+];
+
+function csvEscapeCell(value) {
+    const s = value == null ? '' : String(value);
+    if (/[\r\n",]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+    return s;
+}
+
+function flightPlanCsvRowValues(f) {
+    return [
+        f.callsign ?? '',
+        f.aircraftType ?? '',
+        f.departure ?? '',
+        f.destination ?? '',
+        f.departureProfile ? 'Yes' : 'No',
+        f.route ?? '',
+        f.spawnTime ?? '',
+        f.pel ?? '',
+        f.alv ?? '',
+        f.rlv ?? ''
+    ];
+}
+
+function exportExerciseFlightsToCsv() {
+    if (!currentEditingExerciseId || !currentEditingFlights.length) return;
+    const exercises = getExercises();
+    const exercise = exercises.find(ex => ex && ex.id === currentEditingExerciseId);
+    const rawName = (exercise && exercise.name) ? String(exercise.name) : 'exercise';
+    const safeBase = rawName.replace(/[^\w\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'exercise';
+    const headerLine = FLIGHT_PLAN_CSV_HEADERS.map(csvEscapeCell).join(',');
+    const dataLines = currentEditingFlights.map(f => flightPlanCsvRowValues(f).map(csvEscapeCell).join(','));
+    const csv = `\uFEFF${[headerLine, ...dataLines].join('\r\n')}`;
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeBase}-flights.csv`;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+}
+
+function openExerciseFlightsListTextModal() {
+    if (!currentEditingExerciseId || !currentEditingFlights.length) return;
+    const ta = document.getElementById('exerciseFlightsListTextArea');
+    if (!ta) return;
+    const lines = currentEditingFlights.map(f => formatFlightLine(f)).filter(Boolean);
+    ta.value = lines.join('\n');
+    openModal('exerciseFlightsListTextModal');
+    requestAnimationFrame(() => {
+        ta.focus();
+        ta.select();
+    });
+}
+
+function copyExerciseFlightsListTextToClipboard() {
+    const ta = document.getElementById('exerciseFlightsListTextArea');
+    if (!ta) return;
+    const text = (ta.value || '').toString();
+    if (!text) return;
+    const fallback = () => {
+        ta.focus();
+        ta.select();
+        try {
+            document.execCommand('copy');
+        } catch (e) {}
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(text).catch(() => fallback());
+    } else {
+        fallback();
+    }
+}
+
+const EXERCISE_PREVIEW_PAD_SEC = 15 * 60;
+
+function formatPreviewClockMMSS(totalSeconds) {
+    const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+    const mm = Math.floor(s / 60);
+    const ss = s % 60;
+    return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+}
+
+function getExercisePreviewMaxSecondsFromFlights() {
+    let maxSpawn = 0;
+    for (const f of currentEditingFlights) {
+        const t = parseInt(f?.spawnTime, 10);
+        if (Number.isFinite(t) && t > maxSpawn) maxSpawn = t;
+    }
+    return maxSpawn + EXERCISE_PREVIEW_PAD_SEC;
+}
+
+function refreshExercisePreviewTimeSlider() {
+    const slider = document.getElementById('exercisePreviewTimeSlider');
+    const clock = document.getElementById('exercisePreviewTimeClock');
+    if (!slider || !clock) return;
+
+    const hasExercise = !!currentEditingExerciseId;
+    const hasFlights = currentEditingFlights.length > 0;
+    const maxSec = hasExercise && hasFlights ? getExercisePreviewMaxSecondsFromFlights() : 0;
+
+    if (maxSec <= 0) {
+        slider.disabled = true;
+        slider.min = '0';
+        slider.max = '1';
+        slider.value = '0';
+        slider.setAttribute('aria-valuetext', '00:00');
+        clock.textContent = '00:00';
+        return;
+    }
+
+    slider.disabled = false;
+    slider.min = '0';
+    slider.max = String(maxSec);
+    let v = parseInt(slider.value, 10);
+    if (!Number.isFinite(v) || v < 0) v = 0;
+    if (v > maxSec) v = maxSec;
+    slider.value = String(v);
+    const label = formatPreviewClockMMSS(v);
+    clock.textContent = label;
+    slider.setAttribute('aria-valuetext', label);
+}
+
+function computeExercisePreviewTracksSignature() {
+    const flightSig = (currentEditingFlights || []).map(f => f && [
+        f.id, f.callsign, f.spawnTime, f.route, f.alv, f.pel, f.rlv, f.aircraftType, f.departureProfile ? '1' : '0'
+    ].join(':')).filter(Boolean).sort().join('|');
+    return `${currentEditingExerciseId || ''}::${currentEditingSectorId || ''}::${flightSig}`;
+}
+
+function getExercisePreviewTracksCached() {
+    const sig = computeExercisePreviewTracksSignature();
+    if (exercisePreviewTracksCache.sig === sig && Array.isArray(exercisePreviewTracksCache.tracks)) {
+        return exercisePreviewTracksCache.tracks;
+    }
+    if (!currentEditingSector || !currentEditingExerciseId) {
+        exercisePreviewTracksCache = { sig, tracks: [] };
+        return [];
+    }
+    const tracks = buildSimulationAircraftTracks({
+        flights: currentEditingFlights,
+        waypoints: currentEditingSector.waypoints || [],
+        routes: currentEditingSector.routes || []
+    });
+    exercisePreviewTracksCache = { sig, tracks };
+    return tracks;
+}
+
+/** Radar-step publish for exercise preview clones (matches drawSimulationCanvas MODE-C / GS / route index). */
+function publishExercisePreviewRadarFields(ac, state) {
+    if (!ac || !state || state.lastUpdateSimSec == null) return;
+    ac.lastPublishedRadarUpdateSimSec = state.lastUpdateSimSec;
+    ac.publishedModeCFeet = Number.isFinite(Number(ac.modeCFeet)) ? Number(ac.modeCFeet) : ac.publishedModeCFeet;
+    ac.publishedRocFpm = Number.isFinite(Number(ac.rocFpm)) ? Number(ac.rocFpm) : ac.publishedRocFpm;
+    if (ac.currentHeadingDeg != null && isFinite(ac.currentHeadingDeg)) {
+        ac.publishedHeadingDeg = heading0to359(ac.currentHeadingDeg);
+    }
+    try {
+        const pts = ac.points || [];
+        const cache = ac._trackCache;
+        const cumNm = cache?.cumNm;
+        const legsNm = cache?.legsNm;
+        if (Array.isArray(pts) && pts.length >= 2 && Array.isArray(cumNm) && Array.isArray(legsNm)) {
+            if (ac.navMode === 'heading') {
+                let idx = Math.max(0, Math.min(pts.length - 2, parseInt(ac.routeProgressIdx, 10) || 0));
+                const PASS_RADIUS_NM = 1.5;
+                const ABEAM_MAX_NM = 15;
+                let guard = 0;
+                while (idx < pts.length - 1 && guard < 5) {
+                    const prev = pts[idx];
+                    const next = pts[idx + 1];
+                    if (!prev || !next || !isFinite(next.lat) || !isFinite(next.lon)) break;
+                    const dNext = calculateNauticalMiles(state.lat, state.lon, next.lat, next.lon);
+                    const directPass = isFinite(dNext) && dNext <= PASS_RADIUS_NM;
+                    let abeamPass = false;
+                    if (!directPass && isFinite(dNext) && dNext <= ABEAM_MAX_NM && prev && isFinite(prev.lat) && isFinite(prev.lon)) {
+                        const dx = next.lon - prev.lon;
+                        const dy = next.lat - prev.lat;
+                        const ax = state.lon - next.lon;
+                        const ay = state.lat - next.lat;
+                        const dot = ax * dx + ay * dy;
+                        const legOk = (dx * dx + dy * dy) > 0;
+                        abeamPass = legOk && isFinite(dot) && dot > 0;
+                    }
+                    if (directPass || abeamPass) {
+                        idx += 1;
+                        guard += 1;
+                        continue;
+                    }
+                    break;
+                }
+                ac.routeProgressIdx = idx;
+                try {
+                    if (idx >= pts.length - 1) {
+                        ac.routeCompleted = true;
+                        ac.silentDirectToWpIdx = null;
+                        ac.silentDirectToTurnWpIdx = null;
+                        ac.directToWpIdx = null;
+                        ac.directToWpName = null;
+                        if (ac.selectedHeadingDeg == null || !isFinite(ac.selectedHeadingDeg)) {
+                            ac.headingTurnTargetDeg = null;
+                            ac.headingTurnStartSimSec = null;
+                            ac.headingTurnRateDps = null;
+                        }
+                    }
+                } catch (eDone) {}
+                try {
+                    const turnIdx = parseInt(ac.silentDirectToTurnWpIdx, 10);
+                    if (Number.isFinite(turnIdx) && idx >= turnIdx) {
+                        ac.silentDirectToWpIdx = null;
+                        ac.silentDirectToTurnWpIdx = null;
+                    }
+                } catch (eS) {}
+                const dctIdx = parseInt(ac.directToWpIdx, 10);
+                if (Number.isFinite(dctIdx) && idx >= dctIdx) {
+                    ac.directToWpIdx = null;
+                    ac.directToWpName = null;
+                }
+            } else {
+                const tNm = Math.max(0, Number(state.traveledNm) || 0);
+                let segIdx = 0;
+                for (let i = 0; i < legsNm.length; i++) {
+                    const s0 = cumNm[i];
+                    const s1 = cumNm[i + 1];
+                    if (tNm >= s0 && tNm <= s1) { segIdx = i; break; }
+                }
+                ac.routeProgressIdx = segIdx;
+            }
+        }
+    } catch (e) {}
+    if (ac.modeSTasKt != null && isFinite(ac.modeSTasKt)) {
+        ac.publishedModeSTasKt = Number(ac.modeSTasKt);
+    }
+    try {
+        const mcFeetNow = Number(ac.publishedModeCFeet ?? ac.modeCFeet);
+        const flNow = isFinite(mcFeetNow) ? Math.max(0, Math.min(500, Math.round(mcFeetNow / 100))) : null;
+        const hasSpeedCommand = !!(ac.speedSelectedType || ac.speedChangeStartSimSec != null);
+        const departureActive = !!ac.departureProfileActive;
+        if (hasSpeedCommand && ac.modeSTasKt != null && isFinite(ac.modeSTasKt)) {
+            ac.publishedLabelGsKt = Math.round(ac.modeSTasKt);
+        } else if (departureActive && ac.modeSTasKt != null && isFinite(ac.modeSTasKt)) {
+            ac.publishedLabelGsKt = Math.round(ac.modeSTasKt);
+        } else if (flNow != null) {
+            const gsLabel = computeGroundSpeedKt(ac.aircraftType, flNow);
+            if (gsLabel != null && isFinite(gsLabel)) ac.publishedLabelGsKt = Math.round(gsLabel);
+        }
+    } catch (e) {}
+}
+
+/**
+ * Same label speed bookkeeping as drawSimulationCanvas (host, non-joiner): sync modeSTasKt to perf GS at
+ * published/Mode-C FL and set state.labelGs; publishedLabelGsKt wins for the G readout when present.
+ */
+function applyExercisePreviewLabelSpeedState(ac, state) {
+    if (!ac || !state || simulationJoinedSessionId) return;
+    try { applyAutoSpeedReadoutMode(ac); } catch (e) {}
+    try {
+        const mcFeet = Number(ac.publishedModeCFeet ?? ac.modeCFeet);
+        const flNow = isFinite(mcFeet) ? Math.max(0, Math.min(500, Math.round(mcFeet / 100))) : null;
+        const hasSpeedCommand = !!(ac.speedSelectedType || ac.speedChangeStartSimSec != null);
+        const departureActive = !!ac.departureProfileActive;
+        if (hasSpeedCommand && ac.modeSTasKt != null && isFinite(ac.modeSTasKt)) {
+            state.labelGs = Math.round(ac.modeSTasKt);
+        } else if (departureActive && ac.modeSTasKt != null && isFinite(ac.modeSTasKt)) {
+            state.labelGs = Math.round(ac.modeSTasKt);
+        } else if (flNow != null) {
+            const gsLabel = computeGroundSpeedKt(ac.aircraftType, flNow);
+            if (gsLabel != null && isFinite(gsLabel)) {
+                state.labelGs = gsLabel;
+                ac.modeSTasKt = gsLabel;
+            }
+        }
+    } catch (e) {}
+    if (ac.publishedLabelGsKt != null && isFinite(ac.publishedLabelGsKt)) {
+        state.labelGs = Number(ac.publishedLabelGsKt);
+    }
+}
+
+/**
+ * Cruise / level-flight preview: keep Mode-S KTAS aligned with AIRCRAFT_DB via computeGroundSpeedKt for current Mode-C FL.
+ * (updateSimulationAircraftSpeeds only integrates departure + speed commands + speed-change ramps; it does not refresh cruise KTAS.)
+ */
+function applyExercisePreviewModeSTasKtFromAircraftDbIfCruise(ac) {
+    if (!ac) return;
+    const simTimeSec = getEffectiveSimulationSimTimeMs() / 1000;
+    const spawn = parseInt(ac.spawnTimeSec, 10) || 0;
+    if (!Number.isFinite(simTimeSec) || simTimeSec < spawn) return;
+    if (ac.departureProfileActive) return;
+    const hasSpeedCommand = !!(ac.speedSelectedType || ac.speedChangeStartSimSec != null);
+    if (hasSpeedCommand) return;
+    const mcFeet = Number(ac.modeCFeet);
+    if (!isFinite(mcFeet)) return;
+    const fl = Math.max(0, Math.min(500, Math.round(mcFeet / 100)));
+    const type = (ac.aircraftType || '').trim().toUpperCase();
+    const gs = computeGroundSpeedKt(type, fl);
+    if (gs != null && isFinite(gs)) ac.modeSTasKt = gs;
+}
+
+/**
+ * Advance preview aircraft through the same altitude/speed/heading integration as the running sim.
+ * Extends route-nav distance stepwise at radar cadence (same as live sim) and records per-second kinematics
+ * so getAircraftPositionAtRadarUpdate uses altitude/TAS along the timeline, not only end-state.
+ */
+function integrateExercisePreviewAircraftBatch(acClones, previewSec, radarSec, tempFlightsOverride = null) {
+    if (!acClones.length || previewSec <= 0) return;
+    const savedData = window.simulationData;
+    const savedMs = simulationSimTimeMs;
+    const savedJoiner = simulationJoinedSessionId;
+    const STEP = 0.25;
+    const radarInterval = Math.max(1, parseInt(radarSec, 10) || 1);
+    const flightsForTemp = (tempFlightsOverride != null) ? tempFlightsOverride : currentEditingFlights;
+
+    const tempData = {
+        aircraft: acClones,
+        waypoints: currentEditingSector?.waypoints || [],
+        routes: currentEditingSector?.routes || [],
+        airports: currentEditingSector?.airports || [],
+        sector: currentEditingSector,
+        boundaries: savedData?.boundaries,
+        flights: flightsForTemp
+    };
+
+    try {
+        window.simulationData = tempData;
+        simulationJoinedSessionId = false;
+
+        acClones.forEach(acClone => {
+            if (!acClone) return;
+            acClone.routeNavTravelCacheN = null;
+            if (acClone.routeNavTraveledNmByUpdateSec instanceof Map) acClone.routeNavTraveledNmByUpdateSec.clear();
+            else acClone.routeNavTraveledNmByUpdateSec = null;
+            acClone.routeNavLastUpdateSimSec = null;
+            acClone.routeNavTraveledNm = 0;
+            acClone._trackCache = null;
+            acClone._previewKinematicsBySimSec = new Map();
+            acClone.lastPublishedRadarUpdateSimSec = null;
+        });
+
+        for (let s = 1; s <= previewSec; s++) {
+            for (let sub = 0; sub < 4; sub++) {
+                simulationSimTimeMs = (s - 1 + (sub + 1) * STEP) * 1000;
+                updateSimulationAircraftAltitudes(STEP);
+                updateSimulationAircraftSpeeds(STEP);
+                updateSimulationAircraftHeadings(STEP);
+                acClones.forEach(acClone => {
+                    if (acClone) applyExercisePreviewModeSTasKtFromAircraftDbIfCruise(acClone);
+                });
+            }
+
+            acClones.forEach(acClone => {
+                if (!acClone) return;
+                const spawn = parseInt(acClone.spawnTimeSec, 10) || 0;
+                if (s < spawn) return;
+                const mc = Number(acClone.modeCFeet);
+                const tas = Number(acClone.modeSTasKt);
+                acClone._previewKinematicsBySimSec.set(s, {
+                    modeCFeet: isFinite(mc) ? mc : NaN,
+                    modeSTasKt: isFinite(tas) ? tas : NaN
+                });
+            });
+
+            acClones.forEach(acClone => {
+                if (!acClone) return;
+                const spawn = parseInt(acClone.spawnTimeSec, 10) || 0;
+                if (s < spawn) return;
+                const elapsed = s - spawn;
+                const onRadarBoundary = elapsed % radarInterval === 0;
+                if (!onRadarBoundary && s !== previewSec) return;
+                const st = getAircraftPositionAtRadarUpdate(acClone, s, radarInterval);
+                if (!st || st.lastUpdateSimSec == null) return;
+                if (acClone.lastPublishedRadarUpdateSimSec == null || acClone.lastPublishedRadarUpdateSimSec !== st.lastUpdateSimSec) {
+                    publishExercisePreviewRadarFields(acClone, st);
+                }
+            });
+        }
+        simulationSimTimeMs = previewSec * 1000;
+    } finally {
+        window.simulationData = savedData;
+        simulationSimTimeMs = savedMs;
+        simulationJoinedSessionId = savedJoiner;
+        acClones.forEach(acClone => {
+            if (acClone && acClone._previewKinematicsBySimSec) acClone._previewKinematicsBySimSec = null;
+        });
+    }
+}
+
+function exercisePreviewMiddleClickHitsLabelBounds(canvasX, canvasY) {
+    const v = (simulationSettings?.labelMoveButton || SIM_SETTINGS_DEFAULTS.labelMoveButton || 'left').toString().toLowerCase();
+    if (v !== 'middle') return false;
+    const byId = new Map(exercisePreviewAircraftLabelBounds.map(b => [b.aircraftId, b]));
+    for (let zi = exercisePreviewLabelZOrder.length - 1; zi >= 0; zi--) {
+        const b = byId.get(exercisePreviewLabelZOrder[zi]);
+        if (b && canvasX >= b.x && canvasX <= b.x + b.w && canvasY >= b.y && canvasY <= b.y + b.h) return true;
+    }
+    return false;
+}
+
+function exercisePreviewGetTargetTraveledNmForFlightAtCanvasXY(flight, canvasX, canvasY) {
+    if (!flight || !currentEditingSector) return null;
+    const { points } = computeExerciseRoutePoints(flight.route || '', currentEditingSector.waypoints || [], currentEditingSector.routes || []);
+    if (!Array.isArray(points) || points.length < 2) return null;
+    const ll = exerciseEditorCanvasXYToLatLon(canvasX, canvasY);
+    if (!ll) return null;
+    let targetNm = computeTraveledNmAlongRouteToClosestPoint(points, ll.lat, ll.lon);
+    const tmp = { points };
+    buildTrackCacheForAircraftPointsIfNeeded(tmp);
+    const totalNm = tmp._trackCache?.totalNm;
+    if (isFinite(totalNm) && totalNm > 0) targetNm = Math.max(0, Math.min(totalNm, targetNm));
+    return targetNm;
+}
+
+function exercisePreviewGetRouteTotalNmForFlight(flight) {
+    if (!flight || !currentEditingSector) return null;
+    const { points } = computeExerciseRoutePoints(flight.route || '', currentEditingSector.waypoints || [], currentEditingSector.routes || []);
+    if (!Array.isArray(points) || points.length < 2) return null;
+    const tmp = { points };
+    buildTrackCacheForAircraftPointsIfNeeded(tmp);
+    const t = tmp._trackCache?.totalNm;
+    return isFinite(t) ? t : null;
+}
+
+/**
+ * Adjust spawn (integer seconds) so integrated traveledNm at previewSec approaches targetNm.
+ * Uses a few measure+correct steps (same physics as preview), not a crude constant-GS formula.
+ */
+function exercisePreviewRefineSpawnTowardTargetNm(flightId, previewSec, targetNm, radarSec, maxIter = 10) {
+    const idx = currentEditingFlights.findIndex(f => f && String(f.id) === String(flightId));
+    if (idx === -1 || !Number.isFinite(previewSec) || previewSec <= 0) return;
+    const hi = Math.max(0, Math.floor(previewSec));
+    let row = { ...currentEditingFlights[idx] };
+    let sp = Math.max(0, Math.min(hi, parseInt(row.spawnTime, 10) || 0));
+    const tgt = Math.max(0, Number(targetNm) || 0);
+    for (let iter = 0; iter < maxIter; iter++) {
+        row = { ...row, spawnTime: sp };
+        const t = measureExercisePreviewTraveledNmAtSpawn(row, sp, previewSec, radarSec);
+        if (t == null || !isFinite(t)) break;
+        const err = tgt - t;
+        if (Math.abs(err) < 0.1) break;
+        const elapsed = Math.max(0.05, previewSec - sp);
+        const gsInst = Math.max(120, Math.min(750, (Math.abs(t) < 1e-6 ? 400 : (t / elapsed) * 3600)));
+        let dSp = Math.round((err / gsInst) * 3600);
+        if (dSp === 0) dSp = err > 0 ? -1 : 1;
+        const nextSp = Math.max(0, Math.min(hi, sp - dSp));
+        if (nextSp === sp && sp === 0 && err > 0.5) break;
+        if (nextSp === sp && sp === hi && err < -0.5) break;
+        sp = nextSp;
+    }
+    currentEditingFlights[idx] = { ...currentEditingFlights[idx], spawnTime: sp };
+    exercisePreviewTracksCache = { sig: '', tracks: null };
+}
+
+function measureExercisePreviewTraveledNmAtSpawn(flightRow, spawnInt, previewSec, radarSec) {
+    if (!currentEditingSector || previewSec <= 0 || !flightRow) return null;
+    const w = currentEditingSector.waypoints || [];
+    const r = currentEditingSector.routes || [];
+    const f = { ...flightRow, spawnTime: Math.max(0, Math.floor(spawnInt)) };
+    const tracks = buildSimulationAircraftTracks({ flights: [f], waypoints: w, routes: r });
+    if (!tracks[0]) return null;
+    let clone;
+    try {
+        clone = JSON.parse(JSON.stringify(tracks[0]));
+    } catch (e) {
+        return null;
+    }
+    const savedOff = exercisePreviewLabelOffsetsByAircraftId[clone.id];
+    if (savedOff && Number.isFinite(savedOff.labelOffsetX) && Number.isFinite(savedOff.labelOffsetY)) {
+        clone.labelOffsetX = savedOff.labelOffsetX;
+        clone.labelOffsetY = savedOff.labelOffsetY;
+        clone.labelLeaderOffsetToCenter = !!savedOff.labelLeaderOffsetToCenter;
+    }
+    integrateExercisePreviewAircraftBatch([clone], previewSec, radarSec, [f]);
+    const st = getAircraftPositionAtRadarUpdate(clone, previewSec, radarSec);
+    return st && isFinite(st.traveledNm) ? Number(st.traveledNm) : null;
+}
+
+function solveExercisePreviewSpawnForTraveledNm(flightRow, previewSec, targetNm, radarSec) {
+    const hi = Math.max(0, Math.floor(previewSec));
+    const measure = (sp) => measureExercisePreviewTraveledNmAtSpawn(flightRow, Math.min(Math.max(0, sp), hi), previewSec, radarSec);
+    const tAt0 = measure(0);
+    if (tAt0 == null || !isFinite(tAt0)) return parseInt(flightRow.spawnTime, 10) || 0;
+    const tgt = Math.max(0, Math.min(targetNm, tAt0));
+    if (tgt <= 1e-4) return hi;
+    let lo = 0;
+    let r = hi + 1;
+    while (lo < r) {
+        const mid = Math.floor((lo + r) / 2);
+        const tm = measure(mid);
+        if (tm == null || !isFinite(tm)) {
+            r = mid;
+            continue;
+        }
+        if (tm > tgt) lo = mid + 1;
+        else r = mid;
+    }
+    const sp0 = Math.min(Math.max(0, lo), hi);
+    let best = sp0;
+    let bestD = Infinity;
+    for (const c of [sp0 - 1, sp0, sp0 + 1]) {
+        if (c < 0 || c > hi) continue;
+        const tv = measure(c);
+        if (tv == null || !isFinite(tv)) continue;
+        const d = Math.abs(tv - tgt);
+        if (d < bestD) {
+            bestD = d;
+            best = c;
+        }
+    }
+    return best;
+}
+
+function tryStartExercisePreviewSpawnDragAt(flightId, canvasX, canvasY) {
+    const slider = document.getElementById('exercisePreviewTimeSlider');
+    if (!slider || slider.disabled) return false;
+    if (!currentEditingExerciseId || !currentEditingSector) return false;
+    if (exercisePreviewMiddleClickHitsLabelBounds(canvasX, canvasY)) return false;
+    const previewSec = parseInt(slider.value, 10);
+    if (!Number.isFinite(previewSec) || previewSec <= 0) return false;
+    const flight = currentEditingFlights.find(f => f && String(f.id) === String(flightId));
+    if (!flight) return false;
+    const cursorNm = exercisePreviewGetTargetTraveledNmForFlightAtCanvasXY(flight, canvasX, canvasY);
+    if (cursorNm == null) return false;
+    const radarSecRaw = simulationSettings?.radarUpdateSeconds ?? SIM_SETTINGS_DEFAULTS.radarUpdateSeconds;
+    const radarSec = Math.max(1, parseInt(radarSecRaw, 10) || SIM_SETTINGS_DEFAULTS.radarUpdateSeconds);
+    const curSp = parseInt(flight.spawnTime, 10) || 0;
+    const actualNm = measureExercisePreviewTraveledNmAtSpawn(flight, curSp, previewSec, radarSec);
+    if (actualNm == null || !isFinite(actualNm)) return false;
+    exercisePreviewSpawnDragNmDelta = actualNm - cursorNm;
+    exercisePreviewSpawnDragActive = true;
+    exercisePreviewSpawnDragFlightId = flightId;
+    exercisePreviewSpawnDragLastCanvasX = canvasX;
+    exercisePreviewSpawnDragLastCanvasY = canvasY;
+    return true;
+}
+
+function tryStartExercisePreviewLabelDragAt(clickX, clickY) {
+    const slider = document.getElementById('exercisePreviewTimeSlider');
+    if (!slider || slider.disabled) return false;
+    if (!currentEditingExerciseId) return false;
+    const byId = new Map(exercisePreviewAircraftLabelBounds.map(b => [b.aircraftId, b]));
+    for (let zi = exercisePreviewLabelZOrder.length - 1; zi >= 0; zi--) {
+        const id = exercisePreviewLabelZOrder[zi];
+        const b = byId.get(id);
+        if (!b) continue;
+        if (clickX >= b.x && clickX <= b.x + b.w && clickY >= b.y && clickY <= b.y + b.h) {
+            exercisePreviewIsDraggingLabel = true;
+            exercisePreviewDraggingAircraftId = id;
+            exercisePreviewLabelDragAnchorX = clickX - b.x;
+            exercisePreviewLabelDragAnchorY = clickY - b.y;
+            exercisePreviewLabelZOrder = exercisePreviewLabelZOrder.filter(i => i !== id);
+            exercisePreviewLabelZOrder.push(id);
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Top-most preview aircraft id whose symbol contains (clickX, clickY), or null. */
+function pickExercisePreviewAircraftIdAtCanvasXY(clickX, clickY) {
+    const slider = document.getElementById('exercisePreviewTimeSlider');
+    if (!slider || slider.disabled) return null;
+    if (!currentEditingExerciseId || !currentEditingSector) return null;
+    if (!exercisePreviewAircraftSymbolBounds.length) return null;
+    const byId = new Map(exercisePreviewAircraftSymbolBounds.map(b => [b.aircraftId, b]));
+    const padPx = 3;
+    const hit = (b) => {
+        if (!b || b.r == null || !isFinite(b.x) || !isFinite(b.y)) return false;
+        const dx = clickX - b.x;
+        const dy = clickY - b.y;
+        const r = Number(b.r) + padPx;
+        return dx * dx + dy * dy <= r * r;
+    };
+    for (let zi = exercisePreviewLabelZOrder.length - 1; zi >= 0; zi--) {
+        const id = exercisePreviewLabelZOrder[zi];
+        const b = byId.get(id);
+        if (b && hit(b)) return id;
+    }
+    for (let i = exercisePreviewAircraftSymbolBounds.length - 1; i >= 0; i--) {
+        const b = exercisePreviewAircraftSymbolBounds[i];
+        if (b && hit(b)) return b.aircraftId;
+    }
+    return null;
+}
+
 function renderExerciseFlightsList() {
     const container = document.getElementById('exerciseFlightsContainer');
     if (!container) return;
+    try {
+        updateExerciseFlightsSectionCount();
+        refreshExercisePreviewTimeSlider();
 
-    if (!currentEditingExerciseId) {
+        if (!currentEditingExerciseId) {
         container.innerHTML = `
             <div class="empty-state">
                 <div class="empty-state-icon">📭</div>
                 <div class="empty-state-text">Select an exercise to start adding flights.</div>
             </div>
         `;
-        return;
-    }
+            return;
+        }
 
-    if (!currentEditingFlights.length) {
+        if (!currentEditingFlights.length) {
         container.innerHTML = `
             <div class="empty-state">
                 <div class="empty-state-icon">🛫</div>
                 <div class="empty-state-text">No flights yet. Click “Add Flight”.</div>
             </div>
         `;
-        return;
-    }
+            return;
+        }
 
-    container.innerHTML = currentEditingFlights.map(f => {
+        container.innerHTML = currentEditingFlights.map(f => {
         const line = formatFlightLine(f);
         return `
             <div class="exercise-flight-item" data-flight-id="${f.id}">
@@ -1332,20 +2990,20 @@ function renderExerciseFlightsList() {
         `;
     }).join('');
 
-    container.querySelectorAll('.exercise-flight-item').forEach(item => {
+        container.querySelectorAll('.exercise-flight-item').forEach(item => {
         item.addEventListener('click', () => {
             container.querySelectorAll('.exercise-flight-item').forEach(i => i.classList.remove('selected'));
             item.classList.add('selected');
         });
-    });
+        });
 
-    container.querySelectorAll('.exercise-flight-edit').forEach(btn => {
+        container.querySelectorAll('.exercise-flight-edit').forEach(btn => {
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
             openAddFlightModal(btn.dataset.flightId);
         });
-    });
-    container.querySelectorAll('.exercise-flight-delete').forEach(btn => {
+        });
+        container.querySelectorAll('.exercise-flight-delete').forEach(btn => {
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
             const flightId = btn.dataset.flightId;
@@ -1369,7 +3027,10 @@ function renderExerciseFlightsList() {
             currentEditingFlights.splice(idx + 1, 0, copy);
             renderExerciseFlightsList();
         });
-    });
+        });
+    } finally {
+        try { drawExerciseEditorCanvas(); } catch (e) {}
+    }
 }
 
 function saveCurrentExercise() {
@@ -1377,7 +3038,11 @@ function saveCurrentExercise() {
     const exercises = getExercises();
     const idx = exercises.findIndex(ex => ex && ex.id === currentEditingExerciseId);
     if (idx === -1) return;
-    exercises[idx] = { ...exercises[idx], flights: currentEditingFlights.map(f => ({ ...f })), updatedAt: new Date().toISOString() };
+    exercises[idx] = {
+        ...exercises[idx],
+        flights: currentEditingFlights.map(f => ({ ...f })),
+        updatedAt: new Date().toISOString()
+    };
     saveExercises(exercises);
     alert('Exercise saved.');
 }
@@ -1428,9 +3093,127 @@ function openAddFlightModal(editingFlightId = null) {
 
 function parseRouteSegments(routeStr) {
     return (routeStr || '')
-        .split(',')
+        .split(/[\s,]+/)
         .map(s => s.trim())
         .filter(Boolean);
+}
+
+/**
+ * Ordered waypoint ids from sector route `startName` → `endName` (inclusive), along stored route order (forward or backward).
+ * Names are matched case-insensitively to waypoint names on the route.
+ */
+function subpathWaypointIdsOnRoute(route, startName, endName, wpById) {
+    const ids = route?.waypointIds;
+    if (!Array.isArray(ids) || !ids.length) return null;
+    const nameAt = (id) => ((wpById.get(id)?.name || '').trim().toUpperCase());
+    const si = ids.findIndex(id => nameAt(id) === startName);
+    const ei = ids.findIndex(id => nameAt(id) === endName);
+    if (si < 0 || ei < 0) return null;
+    const out = [];
+    if (si <= ei) {
+        for (let k = si; k <= ei; k++) out.push(ids[k]);
+    } else {
+        for (let k = si; k >= ei; k--) out.push(ids[k]);
+    }
+    return out;
+}
+
+/**
+ * Resolve exercise route string to lat/lon points. Tokens are space- or comma-separated.
+ * A sector route name must appear between two waypoints that exist on that route; the segment is expanded to all intermediate route waypoints. Waypoints, coordinates (DDMMSSN/DDDMMSSE), and hyphen-chained waypoint names are supported.
+ * @returns {{ points: Array<{lat:number,lon:number,name:string}>, error: string|null }}
+ */
+function computeExerciseRoutePoints(routeStr, waypoints, routes) {
+    const wpById = new Map();
+    const wpByName = new Map();
+    (waypoints || []).forEach(wp => {
+        if (!wp) return;
+        if (wp.id) wpById.set(wp.id, wp);
+        const name = (wp.name || '').trim().toUpperCase();
+        if (name) wpByName.set(name, wp);
+    });
+
+    const routeByName = new Map();
+    (routes || []).forEach(r => {
+        const name = (r?.name || '').trim().toUpperCase();
+        if (name) routeByName.set(name, r);
+    });
+
+    const toPoint = (wpOrPoint) => {
+        if (!wpOrPoint) return null;
+        const lat = wpOrPoint.latitude;
+        const lon = wpOrPoint.longitude;
+        if (!isFinite(lat) || !isFinite(lon)) return null;
+        const nm = (wpOrPoint.name || '').toString().trim();
+        const flRaw = wpOrPoint.fl ?? wpOrPoint.flightLevel ?? wpOrPoint.level;
+        const flN = parseInt(flRaw, 10);
+        const fl = Number.isFinite(flN) ? Math.max(0, Math.min(500, flN)) : null;
+        return { lat, lon, name: nm ? nm.toUpperCase() : '', ...(fl != null ? { fl } : {}) };
+    };
+
+    const tokens = parseRouteSegments(routeStr);
+    const pts = [];
+    const pushPoint = (p) => {
+        if (!p) return;
+        const last = pts[pts.length - 1];
+        if (!last || last.lat !== p.lat || last.lon !== p.lon) pts.push(p);
+    };
+
+    for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i].trim();
+        if (!token) continue;
+        const up = token.toUpperCase();
+
+        if (isValidCoordinateSegment(up)) {
+            const c = parseCoordinateSegment(up);
+            if (c) pushPoint({ lat: c.latitude, lon: c.longitude, name: '' });
+            continue;
+        }
+
+        const r = routeByName.get(up);
+        if (r && Array.isArray(r.waypointIds)) {
+            if (i === 0 || i + 1 >= tokens.length) {
+                return { points: [], error: `Route "${up}" must be placed between a start and end waypoint on that route.` };
+            }
+            const prevTok = tokens[i - 1].trim().toUpperCase();
+            const nextTok = tokens[i + 1].trim().toUpperCase();
+            if (isValidCoordinateSegment(prevTok) || isValidCoordinateSegment(nextTok)) {
+                return { points: [], error: `Route "${up}" must use sector waypoints (not coordinates) as its endpoints.` };
+            }
+            if (!wpByName.has(prevTok) || !wpByName.has(nextTok)) {
+                return { points: [], error: `Route "${up}": endpoints "${prevTok}" and "${nextTok}" must be known waypoints.` };
+            }
+            const chainIds = subpathWaypointIdsOnRoute(r, prevTok, nextTok, wpById);
+            if (!chainIds) {
+                return { points: [], error: `Route "${up}": waypoints "${prevTok}" and "${nextTok}" are not both on that route.` };
+            }
+            for (const id of chainIds) {
+                pushPoint(toPoint(wpById.get(id)));
+            }
+            i += 1;
+            continue;
+        }
+
+        const wp = wpByName.get(up);
+        if (wp) {
+            pushPoint(toPoint(wp));
+            continue;
+        }
+
+        if (up.includes('-')) {
+            const parts = up.split('-').map(s => s.trim()).filter(Boolean);
+            for (const name of parts) {
+                const wp2 = wpByName.get(name);
+                const p2 = toPoint(wp2);
+                if (p2) pushPoint(p2);
+            }
+            continue;
+        }
+
+        return { points: [], error: `Unknown route token: "${token}". Use a waypoint, coordinate, sector route (between two of its waypoints), or hyphen-linked waypoints.` };
+    }
+
+    return { points: pts, error: null };
 }
 
 function isValidCoordinateSegment(seg) {
@@ -1466,6 +3249,38 @@ function parseCoordinateSegment(seg) {
     const longitude = DMSToDecimal(lonDegrees, lonMinutes, lonSeconds, lonDirection);
     if (!isFinite(latitude) || !isFinite(longitude)) return null;
     return { latitude, longitude };
+}
+
+/** Single latitude token: DDMMSSN or DDMMSSS (2°2′ 2″ + N/S). */
+function parseLatitudeDMSegment(seg) {
+    const s = (seg || '').trim().toUpperCase().replace(/\s/g, '');
+    if (!/^\d{6}[NS]$/.test(s)) return null;
+    const latDegrees = parseInt(s.substring(0, 2), 10);
+    const latMinutes = parseInt(s.substring(2, 4), 10);
+    const latSeconds = parseInt(s.substring(4, 6), 10);
+    const latDirection = s.substring(6, 7);
+    if (latDegrees < 0 || latDegrees > 89) return null;
+    if (latMinutes < 0 || latMinutes > 59) return null;
+    if (latSeconds < 0 || latSeconds > 59) return null;
+    if (latDirection !== 'N' && latDirection !== 'S') return null;
+    const latitude = DMSToDecimal(latDegrees, latMinutes, latSeconds, latDirection);
+    return isFinite(latitude) ? latitude : null;
+}
+
+/** Single longitude token: DDDMMSS + E or W (3° 2′ 2″ + hemisphere). */
+function parseLongitudeDMSegment(seg) {
+    const s = (seg || '').trim().toUpperCase().replace(/\s/g, '');
+    if (!/^\d{7}[EW]$/.test(s)) return null;
+    const lonDegrees = parseInt(s.substring(0, 3), 10);
+    const lonMinutes = parseInt(s.substring(3, 5), 10);
+    const lonSeconds = parseInt(s.substring(5, 7), 10);
+    const lonDirection = s.substring(7, 8);
+    if (lonDegrees < 0 || lonDegrees > 179) return null;
+    if (lonMinutes < 0 || lonMinutes > 59) return null;
+    if (lonSeconds < 0 || lonSeconds > 59) return null;
+    if (lonDirection !== 'E' && lonDirection !== 'W') return null;
+    const longitude = DMSToDecimal(lonDegrees, lonMinutes, lonSeconds, lonDirection);
+    return isFinite(longitude) ? longitude : null;
 }
 
 function isaAtAltitude(altFeet) {
@@ -1869,7 +3684,37 @@ function getAircraftPositionAtRadarUpdate(ac, simSec, radarSec) {
         return Math.max(0, Math.min(500, Math.round(n)));
     };
 
-    const getBestFlNow = () => {
+    const previewKinematicsSampleAt = (tSecQuery) => {
+        const m = ac._previewKinematicsBySimSec;
+        if (!(m instanceof Map) || m.size === 0) return null;
+        const tf = Math.max(spawn, Number(tSecQuery));
+        if (!isFinite(tf)) return null;
+        const t0 = Math.floor(tf);
+        const t1 = Math.ceil(tf);
+        const e0 = m.get(t0);
+        const e1 = (t1 !== t0) ? m.get(t1) : e0;
+        if (!e0 && !e1) return null;
+        if (!e0) return e1;
+        if (!e1 || t0 === t1) return e0;
+        const f = tf - t0;
+        const lerp = (a, b) => {
+            const na = Number(a);
+            const nb = Number(b);
+            if (isFinite(na) && isFinite(nb)) return na + (nb - na) * f;
+            return isFinite(na) ? na : nb;
+        };
+        return {
+            modeCFeet: lerp(e0.modeCFeet, e1.modeCFeet),
+            modeSTasKt: lerp(e0.modeSTasKt, e1.modeSTasKt)
+        };
+    };
+
+    const getBestFlNowAt = (tQuery) => {
+        const samp = previewKinematicsSampleAt(tQuery);
+        if (samp && isFinite(samp.modeCFeet)) {
+            const flFromMc = clampFl(samp.modeCFeet / 100);
+            if (flFromMc != null) return flFromMc;
+        }
         const mcFeet = Number(ac.publishedModeCFeet ?? ac.modeCFeet);
         const flFromMc = isFinite(mcFeet) ? clampFl(mcFeet / 100) : null;
         if (flFromMc != null) return flFromMc;
@@ -1881,8 +3726,6 @@ function getAircraftPositionAtRadarUpdate(ac, simSec, radarSec) {
     };
 
     const getGsForMovementAtSimSec = (tSec) => {
-        const flNow = getBestFlNow();
-
         // If a speed change is in progress (or was scheduled), compute TAS at that sim-second from the schedule.
         try {
             const start = Number(ac.speedChangeStartSimSec);
@@ -1913,12 +3756,15 @@ function getAircraftPositionAtRadarUpdate(ac, simSec, radarSec) {
             }
         } catch (e) {}
 
+        const sampMid = previewKinematicsSampleAt(tSec);
+        if (sampMid && isFinite(sampMid.modeSTasKt) && sampMid.modeSTasKt > 0) return sampMid.modeSTasKt;
+
         // Otherwise use current Mode-S TAS if available (no wind model, so TAS ~ GS here).
         const ktasNow = Number(ac.publishedModeSTasKt ?? ac.modeSTasKt);
         if (isFinite(ktasNow) && ktasNow > 0) return ktasNow;
 
         // Fallback to aircraft DB performance at current FL.
-        const gsDb = computeGroundSpeedKt(ac.aircraftType, flNow);
+        const gsDb = computeGroundSpeedKt(ac.aircraftType, getBestFlNowAt(tSec));
         if (isFinite(gsDb) && gsDb > 0) return gsDb;
 
         return null;
@@ -2251,91 +4097,14 @@ function buildSimulationAircraftTracks(simData) {
     const waypoints = simData?.waypoints || [];
     const routes = simData?.routes || [];
 
-    const wpById = new Map();
-    const wpByName = new Map();
-    waypoints.forEach(wp => {
-        if (!wp) return;
-        if (wp.id) wpById.set(wp.id, wp);
-        const name = (wp.name || '').trim().toUpperCase();
-        if (name) wpByName.set(name, wp);
-    });
-
-    const routeByName = new Map();
-    routes.forEach(r => {
-        const name = (r?.name || '').trim().toUpperCase();
-        if (name) routeByName.set(name, r);
-    });
-
-    const toPoint = (wpOrPoint) => {
-        if (!wpOrPoint) return null;
-        const lat = wpOrPoint.latitude;
-        const lon = wpOrPoint.longitude;
-        if (!isFinite(lat) || !isFinite(lon)) return null;
-        const nm = (wpOrPoint.name || '').toString().trim();
-        const flRaw = wpOrPoint.fl ?? wpOrPoint.flightLevel ?? wpOrPoint.level;
-        const flN = parseInt(flRaw, 10);
-        const fl = Number.isFinite(flN) ? Math.max(0, Math.min(500, flN)) : null;
-        return { lat, lon, name: nm ? nm.toUpperCase() : '', ...(fl != null ? { fl } : {}) };
-    };
-
-    const resolveSegmentsToPoints = (routeStr) => {
-        const segments = parseRouteSegments(routeStr);
-        const pts = [];
-
-        segments.forEach(seg => {
-            const token = (seg || '').trim();
-            if (!token) return;
-            const up = token.toUpperCase();
-
-            // Coordinates segment
-            if (isValidCoordinateSegment(up)) {
-                const c = parseCoordinateSegment(up);
-                if (c) pts.push({ lat: c.latitude, lon: c.longitude, name: '' });
-                return;
-            }
-
-            // Sector route name
-            const r = routeByName.get(up);
-            if (r && Array.isArray(r.waypointIds)) {
-                r.waypointIds.forEach(id => {
-                    const wp = wpById.get(id);
-                    const p = toPoint(wp);
-                    if (p) pts.push(p);
-                });
-                return;
-            }
-
-            // Waypoint name
-            const wp = wpByName.get(up);
-            const p = toPoint(wp);
-            if (p) {
-                pts.push(p);
-                return;
-            }
-
-            // Fallback: allow "WP1-WP2-WP3" style even if not a named sector route
-            if (up.includes('-')) {
-                up.split('-').map(s => s.trim()).filter(Boolean).forEach(name => {
-                    const wp2 = wpByName.get(name);
-                    const p2 = toPoint(wp2);
-                    if (p2) pts.push(p2);
-                });
-            }
-        });
-
-        // remove consecutive duplicates
-        const dedup = [];
-        for (const p of pts) {
-            const last = dedup[dedup.length - 1];
-            if (!last || last.lat !== p.lat || last.lon !== p.lon) dedup.push(p);
-        }
-        return dedup;
-    };
-
     return flights.map((f, idx) => {
         const spawnTimeSec = parseInt(f?.spawnTime, 10);
         const spawn = Number.isFinite(spawnTimeSec) && spawnTimeSec >= 0 ? spawnTimeSec : 0;
-        const points = resolveSegmentsToPoints(f?.route || '');
+        const { points: resolvedPts, error: routeErr } = computeExerciseRoutePoints(f?.route || '', waypoints, routes);
+        if (routeErr) {
+            try { console.warn('Exercise route:', routeErr, f?.callsign || ''); } catch (e) {}
+        }
+        const points = resolvedPts;
         // ALV = current level (Mode-C and initial Mode-S). PEL = assigned level (as if input; after delay Mode-S updates and climb starts), no TTS.
         const initialAlv = Number.isFinite(parseInt(f?.alv, 10)) ? parseInt(f?.alv, 10) : 0;
         const initialPel = Number.isFinite(parseInt(f?.pel, 10)) ? parseInt(f?.pel, 10) : initialAlv;
@@ -2459,6 +4228,13 @@ function validateFlightInputs(values, ignoreFlightId = null) {
     const rlv = parseInt(values.rlv, 10);
     if (![pel, alv, rlv].every(n => Number.isFinite(n) && n >= 0)) return 'PEL/ALV/RLV must be non-negative numbers.';
 
+    const sec = currentEditingSector;
+    if (sec && Array.isArray(sec.waypoints) && Array.isArray(sec.routes)) {
+        const { points, error } = computeExerciseRoutePoints(route, sec.waypoints, sec.routes);
+        if (error) return error;
+        if (!points.length) return 'Route must resolve to at least one track point.';
+    }
+
     return null;
 }
 
@@ -2538,10 +4314,15 @@ function setupRouteAutocomplete() {
                 e.preventDefault();
                 const selected = el.dataset.value;
                 const full = input.value;
-                const lastComma = full.lastIndexOf(',');
-                const prefix = lastComma >= 0 ? full.slice(0, lastComma + 1) : '';
-                const newVal = (prefix ? prefix + ' ' : '') + selected;
-                input.value = prefix ? `${prefix}${selected}` : selected;
+                const lastSep = Math.max(full.lastIndexOf(' '), full.lastIndexOf(','));
+                if (lastSep < 0) {
+                    input.value = selected;
+                } else {
+                    let before = full.slice(0, lastSep + 1);
+                    const ch = full.charAt(lastSep);
+                    if (ch === ',' && !/\s$/.test(before)) before = `${before} `;
+                    input.value = before + selected;
+                }
                 list.style.display = 'none';
             });
         });
@@ -2549,8 +4330,8 @@ function setupRouteAutocomplete() {
 
     input.addEventListener('input', () => {
         const full = input.value;
-        const lastComma = full.lastIndexOf(',');
-        const token = (lastComma >= 0 ? full.slice(lastComma + 1) : full).trim();
+        const lastSep = Math.max(full.lastIndexOf(' '), full.lastIndexOf(','));
+        const token = (lastSep >= 0 ? full.slice(lastSep + 1) : full).trim();
         const suggestions = getRouteSuggestionsForToken(token);
         render(suggestions);
     });
@@ -2720,12 +4501,36 @@ function initExerciseEditorCanvas() {
         canvas.dataset.panZoomInit = '1';
 
         canvas.addEventListener('contextmenu', (e) => {
-            // Keep canvas interactions clean (no native menu)
+            if (addFlightRoutePickActive) {
+                e.preventDefault();
+                e.stopPropagation();
+                showAddFlightRoutePickContextMenu(e.clientX, e.clientY);
+                return;
+            }
+            const rect = canvas.getBoundingClientRect();
+            const clickX = e.clientX - rect.left;
+            const clickY = e.clientY - rect.top;
+            const previewFlightId = pickExercisePreviewAircraftIdAtCanvasXY(clickX, clickY);
+            if (previewFlightId != null) {
+                e.preventDefault();
+                e.stopPropagation();
+                openAddFlightModal(previewFlightId);
+                return;
+            }
             e.preventDefault();
         });
 
         canvas.addEventListener('mousedown', (e) => {
-            if (e.button !== 0) return; // left button only
+            const rect = canvas.getBoundingClientRect();
+            const clickX = e.clientX - rect.left;
+            const clickY = e.clientY - rect.top;
+            const v = (simulationSettings?.labelMoveButton || SIM_SETTINGS_DEFAULTS.labelMoveButton || 'left').toString().toLowerCase();
+            const labelMoveBtn = (v === 'middle') ? 1 : (v === 'right') ? 2 : 0;
+            if (e.button === labelMoveBtn && tryStartExercisePreviewLabelDragAt(clickX, clickY)) {
+                e.preventDefault();
+                return;
+            }
+            if (e.button !== 0) return;
             exerciseEditorIsDragging = true;
             exerciseEditorDragStartX = e.clientX;
             exerciseEditorDragStartY = e.clientY;
@@ -2734,6 +4539,59 @@ function initExerciseEditorCanvas() {
         });
 
         window.addEventListener('mousemove', (e) => {
+            if (exercisePreviewSpawnDragActive && exerciseEditorCanvas && exercisePreviewSpawnDragFlightId != null) {
+                const rect = exerciseEditorCanvas.getBoundingClientRect();
+                const mx = e.clientX - rect.left;
+                const my = e.clientY - rect.top;
+                exercisePreviewSpawnDragLastCanvasX = mx;
+                exercisePreviewSpawnDragLastCanvasY = my;
+                if (exercisePreviewSpawnDragRafId == null) {
+                    exercisePreviewSpawnDragRafId = requestAnimationFrame(() => {
+                        exercisePreviewSpawnDragRafId = null;
+                        const lx = exercisePreviewSpawnDragLastCanvasX;
+                        const ly = exercisePreviewSpawnDragLastCanvasY;
+                        const slider = document.getElementById('exercisePreviewTimeSlider');
+                        const previewSec = slider ? parseInt(slider.value, 10) : 0;
+                        const flight = currentEditingFlights.find(f => f && String(f.id) === String(exercisePreviewSpawnDragFlightId));
+                        const rawProj = flight ? exercisePreviewGetTargetTraveledNmForFlightAtCanvasXY(flight, lx, ly) : null;
+                        const totalNm = flight ? exercisePreviewGetRouteTotalNmForFlight(flight) : null;
+                        const radarSecRaw = simulationSettings?.radarUpdateSeconds ?? SIM_SETTINGS_DEFAULTS.radarUpdateSeconds;
+                        const radarSec = Math.max(1, parseInt(radarSecRaw, 10) || SIM_SETTINGS_DEFAULTS.radarUpdateSeconds);
+                        if (flight && rawProj != null && totalNm != null && Number.isFinite(previewSec) && previewSec > 0) {
+                            const targetNm = Math.max(0, Math.min(totalNm, rawProj + exercisePreviewSpawnDragNmDelta));
+                            exercisePreviewRefineSpawnTowardTargetNm(exercisePreviewSpawnDragFlightId, previewSec, targetNm, radarSec, 8);
+                        }
+                        try { drawExerciseEditorCanvas(); } catch (err) {}
+                    });
+                }
+                return;
+            }
+            if (exercisePreviewIsDraggingLabel && exerciseEditorCanvas) {
+                const rect = exerciseEditorCanvas.getBoundingClientRect();
+                const mx = e.clientX - rect.left;
+                const my = e.clientY - rect.top;
+                const b = exercisePreviewAircraftLabelBounds.find(x => x && String(x.aircraftId) === String(exercisePreviewDraggingAircraftId));
+                if (b) {
+                    const newLabelX = mx - exercisePreviewLabelDragAnchorX;
+                    const newLabelY = my - exercisePreviewLabelDragAnchorY;
+                    const cx = newLabelX + b.w / 2;
+                    const cy = newLabelY + b.h / 2;
+                    const dx = cx - b.acX;
+                    const dy = cy - b.acY;
+                    exercisePreviewLabelOffsetsByAircraftId[b.aircraftId] = {
+                        labelOffsetX: dx,
+                        labelOffsetY: dy,
+                        labelLeaderOffsetToCenter: true
+                    };
+                    if (exercisePreviewLabelDragDrawRafId == null) {
+                        exercisePreviewLabelDragDrawRafId = requestAnimationFrame(() => {
+                            exercisePreviewLabelDragDrawRafId = null;
+                            drawExerciseEditorCanvas();
+                        });
+                    }
+                }
+                return;
+            }
             if (!exerciseEditorIsDragging) return;
             const dx = e.clientX - exerciseEditorDragStartX;
             const dy = e.clientY - exerciseEditorDragStartY;
@@ -2743,6 +4601,48 @@ function initExerciseEditorCanvas() {
         });
 
         window.addEventListener('mouseup', () => {
+            if (exercisePreviewSpawnDragActive) {
+                if (exercisePreviewSpawnDragRafId != null) {
+                    cancelAnimationFrame(exercisePreviewSpawnDragRafId);
+                    exercisePreviewSpawnDragRafId = null;
+                }
+                const fid = exercisePreviewSpawnDragFlightId;
+                exercisePreviewSpawnDragActive = false;
+                exercisePreviewSpawnDragFlightId = null;
+                if (fid != null) {
+                    const mx = exercisePreviewSpawnDragLastCanvasX;
+                    const my = exercisePreviewSpawnDragLastCanvasY;
+                    const slider = document.getElementById('exercisePreviewTimeSlider');
+                    const previewSec = slider ? parseInt(slider.value, 10) : 0;
+                    const radarSecRaw = simulationSettings?.radarUpdateSeconds ?? SIM_SETTINGS_DEFAULTS.radarUpdateSeconds;
+                    const radarSec = Math.max(1, parseInt(radarSecRaw, 10) || SIM_SETTINGS_DEFAULTS.radarUpdateSeconds);
+                    const idx = currentEditingFlights.findIndex(f => f && String(f.id) === String(fid));
+                    if (idx !== -1 && Number.isFinite(previewSec) && previewSec > 0) {
+                        const flightRow = currentEditingFlights[idx];
+                        const rawProj = exercisePreviewGetTargetTraveledNmForFlightAtCanvasXY(flightRow, mx, my);
+                        const totalNm = exercisePreviewGetRouteTotalNmForFlight(flightRow);
+                        if (rawProj != null && totalNm != null) {
+                            const tgt = Math.max(0, Math.min(totalNm, rawProj + exercisePreviewSpawnDragNmDelta));
+                            const refined = solveExercisePreviewSpawnForTraveledNm(flightRow, previewSec, tgt, radarSec);
+                            currentEditingFlights[idx] = { ...flightRow, spawnTime: refined };
+                            exercisePreviewTracksCache = { sig: '', tracks: null };
+                        }
+                    }
+                    try { renderExerciseFlightsList(); } catch (err) {}
+                    try { drawExerciseEditorCanvas(); } catch (err2) {}
+                }
+                return;
+            }
+            if (exercisePreviewIsDraggingLabel) {
+                if (exercisePreviewLabelDragDrawRafId != null) {
+                    cancelAnimationFrame(exercisePreviewLabelDragDrawRafId);
+                    exercisePreviewLabelDragDrawRafId = null;
+                }
+                exercisePreviewIsDraggingLabel = false;
+                exercisePreviewDraggingAircraftId = null;
+                try { drawExerciseEditorCanvas(); } catch (e) {}
+                return;
+            }
             exerciseEditorIsDragging = false;
         });
 
@@ -2761,9 +4661,10 @@ function initExerciseEditorCanvas() {
             const oldZoom = exerciseEditorZoom;
             const originX = exerciseEditorCanvas.width / 2 + exerciseEditorPanX;
             const originY = exerciseEditorCanvas.height / 2 + exerciseEditorPanY;
+            const lonScaleWheel = getExerciseEditorLonCosScale(currentEditingSector?.waypoints || []);
 
-            // World coords under mouse (relative lon/lat)
-            const relLon = (mx - originX) / oldZoom;
+            // World coords under mouse (relative lon/lat; lon scaled like Edit Airspace)
+            const relLon = (mx - originX) / (oldZoom * lonScaleWheel);
             const relLat = (originY - my) / oldZoom;
 
             // Smooth zoom
@@ -2772,13 +4673,22 @@ function initExerciseEditorCanvas() {
             exerciseEditorZoom = newZoom;
 
             // Adjust pan so the same world point stays under cursor
-            const newOriginX = mx - relLon * newZoom;
+            const newOriginX = mx - relLon * newZoom * lonScaleWheel;
             const newOriginY = my + relLat * newZoom;
             exerciseEditorPanX = newOriginX - exerciseEditorCanvas.width / 2;
             exerciseEditorPanY = newOriginY - exerciseEditorCanvas.height / 2;
 
             drawExerciseEditorCanvas();
         }, { passive: false });
+    }
+
+    if (!canvas.dataset.exerciseEditorRoutePickInit) {
+        canvas.dataset.exerciseEditorRoutePickInit = '1';
+        canvas.addEventListener('mousedown', exerciseEditorRoutePickMouseDownCapture, true);
+        canvas.addEventListener('mousemove', exerciseEditorCanvasMouseMoveRoutePickHover);
+        canvas.addEventListener('auxclick', (e) => {
+            if ((addFlightRoutePickActive || addFlowPickActive || flowRepositionPickActive) && e.button === 1) e.preventDefault();
+        });
     }
 }
 
@@ -2802,15 +4712,886 @@ function autoFitExerciseEditorZoom() {
         minRelLon = Math.min(minRelLon, relLon);
         maxRelLon = Math.max(maxRelLon, relLon);
     });
+    const airportsFit = Array.isArray(currentEditingSector.airports) ? currentEditingSector.airports : [];
+    airportsFit.forEach(ap => {
+        if (!ap) return;
+        const arpLat = Number(ap.arpLat);
+        const arpLon = Number(ap.arpLon);
+        if (isFinite(arpLat) && isFinite(arpLon)) {
+            const relLat = centre ? (arpLat - centre.latitude) : arpLat;
+            const relLon = centre ? (arpLon - centre.longitude) : arpLon;
+            minRelLat = Math.min(minRelLat, relLat);
+            maxRelLat = Math.max(maxRelLat, relLat);
+            minRelLon = Math.min(minRelLon, relLon);
+            maxRelLon = Math.max(maxRelLon, relLon);
+        }
+        (Array.isArray(ap.runways) ? ap.runways : []).forEach(rw => {
+            [rw?.endA, rw?.endB].forEach(end => {
+                const lat = Number(end?.lat);
+                const lon = Number(end?.lon);
+                if (!isFinite(lat) || !isFinite(lon)) return;
+                const relLat = centre ? (lat - centre.latitude) : lat;
+                const relLon = centre ? (lon - centre.longitude) : lon;
+                minRelLat = Math.min(minRelLat, relLat);
+                maxRelLat = Math.max(maxRelLat, relLat);
+                minRelLon = Math.min(minRelLon, relLon);
+                maxRelLon = Math.max(maxRelLon, relLon);
+            });
+        });
+    });
+    const lonScale = getExerciseEditorLonCosScale(wpts);
     const padding = 40;
     const latRange = Math.max(maxRelLat - minRelLat, 0.01);
-    const lonRange = Math.max(maxRelLon - minRelLon, 0.01);
+    const lonRange = Math.max((maxRelLon - minRelLon) * lonScale, 0.01);
     const zoomX = (exerciseEditorCanvas.width - padding * 2) / lonRange;
     const zoomY = (exerciseEditorCanvas.height - padding * 2) / latRange;
     exerciseEditorZoom = Math.max(0.1, Math.min(10000, Math.min(zoomX, zoomY)));
     // center at center waypoint/origin
     exerciseEditorPanX = 0;
     exerciseEditorPanY = 0;
+}
+
+function exerciseEditorGetPickTransform() {
+    if (!exerciseEditorCanvas || !currentEditingSector) return null;
+    const waypoints = currentEditingSector.waypoints || [];
+    const centre = waypoints.find(wp => isCenterWaypointName(wp?.name));
+    const lonScale = getExerciseEditorLonCosScale(waypoints);
+    const originX = exerciseEditorCanvas.width / 2 + exerciseEditorPanX;
+    const originY = exerciseEditorCanvas.height / 2 + exerciseEditorPanY;
+    return { centre, lonScale, originX, originY, zoom: exerciseEditorZoom };
+}
+
+function exerciseEditorCanvasXYToLatLon(canvasX, canvasY) {
+    const t = exerciseEditorGetPickTransform();
+    if (!t) return null;
+    const { centre, lonScale, originX, originY, zoom } = t;
+    const relLon = (canvasX - originX) / (zoom * lonScale);
+    const relLat = (originY - canvasY) / zoom;
+    const lat = centre ? relLat + centre.latitude : relLat;
+    const lon = centre ? relLon + centre.longitude : relLon;
+    if (!isFinite(lat) || !isFinite(lon)) return null;
+    return { lat, lon };
+}
+
+function exerciseEditorLatLonToCanvasXY(lat, lon) {
+    const t = exerciseEditorGetPickTransform();
+    if (!t || !isFinite(lat) || !isFinite(lon)) return null;
+    const { centre, lonScale, originX, originY, zoom } = t;
+    const relLat = centre ? lat - centre.latitude : lat;
+    const relLon = centre ? lon - centre.longitude : lon;
+    const x = originX + relLon * zoom * lonScale;
+    const y = originY - relLat * zoom;
+    if (!isFinite(x) || !isFinite(y)) return null;
+    return { x, y };
+}
+
+function findExerciseEditorWaypointAtCanvas(canvasX, canvasY, thresholdPx) {
+    const waypoints = currentEditingSector?.waypoints || [];
+    let best = null;
+    let bestD = Infinity;
+    for (const wp of waypoints) {
+        if (!wp || !isFinite(wp.latitude) || !isFinite(wp.longitude)) continue;
+        const p = exerciseEditorLatLonToCanvasXY(wp.latitude, wp.longitude);
+        if (!p) continue;
+        const d = (p.x - canvasX) ** 2 + (p.y - canvasY) ** 2;
+        if (d < bestD && d <= thresholdPx * thresholdPx) {
+            bestD = d;
+            best = wp;
+        }
+    }
+    return best;
+}
+
+function findExerciseEditorRouteIdsNearCanvas(canvasX, canvasY, thresholdPx) {
+    const out = [];
+    const thrSq = thresholdPx * thresholdPx;
+    const routes = currentEditingSector?.routes || [];
+    const waypoints = currentEditingSector?.waypoints || [];
+    routes.forEach(route => {
+        if (!route?.id || !route.waypointIds || route.waypointIds.length < 2) return;
+        const pts = [];
+        for (const wid of route.waypointIds) {
+            const w = waypoints.find(wp => wp && wp.id === wid);
+            if (w && isFinite(w.latitude) && isFinite(w.longitude)) {
+                const xy = exerciseEditorLatLonToCanvasXY(w.latitude, w.longitude);
+                if (xy) pts.push(xy);
+            }
+        }
+        if (pts.length < 2) return;
+        for (let i = 0; i < pts.length - 1; i++) {
+            if (distanceSquaredPointToSegment(canvasX, canvasY, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y) <= thrSq) {
+                out.push(route.id);
+                return;
+            }
+        }
+    });
+    return out;
+}
+
+function coordinateTokenFromLatLon(lat, lon) {
+    const la = formatDMS(decimalToDMS(lat, true), true);
+    const lo = formatDMS(decimalToDMS(lon, false), false);
+    return `${la}/${lo}`;
+}
+
+function addFlightRoutePickEntriesToRouteString() {
+    return addFlightRoutePickSequence.map(e => {
+        if (e.kind === 'wp') return e.name;
+        if (e.kind === 'coord') return e.token;
+        if (e.kind === 'route') return e.name;
+        return '';
+    }).filter(Boolean).join(' ');
+}
+
+function hideExerciseEditorRouteDisambigPanel() {
+    addFlightRoutePickDisambigRouteIds = [];
+    const panel = document.getElementById('exerciseEditorRouteDisambigPanel');
+    if (panel) {
+        panel.style.display = 'none';
+        panel.innerHTML = '';
+    }
+}
+
+function showExerciseEditorRouteDisambigPanel(routeIds, clientX, clientY) {
+    hideExerciseEditorRouteDisambigPanel();
+    addFlightRoutePickDisambigRouteIds = routeIds.slice();
+    const panel = document.getElementById('exerciseEditorRouteDisambigPanel');
+    if (!panel) return;
+    const routes = currentEditingSector?.routes || [];
+    routeIds.forEach(rid => {
+        const route = routes.find(r => r && r.id === rid);
+        const name = route?.name ? String(route.name) : String(rid);
+        const box = document.createElement('button');
+        box.type = 'button';
+        box.className = 'sector-map-delete-route-disambig-item';
+        box.textContent = name;
+        box.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            hideExerciseEditorRouteDisambigPanel();
+            handleExerciseEditorAddFlightRouteLinePick(rid);
+        });
+        panel.appendChild(box);
+    });
+    panel.style.display = 'flex';
+    panel.style.flexDirection = 'column';
+    const place = () => {
+        const w = panel.offsetWidth || 200;
+        const h = panel.offsetHeight || 120;
+        panel.style.left = `${Math.max(8, Math.min(clientX + 8, window.innerWidth - w - 8))}px`;
+        panel.style.top = `${Math.max(8, Math.min(clientY + 8, window.innerHeight - h - 8))}px`;
+    };
+    place();
+    requestAnimationFrame(place);
+}
+
+function hideAddFlightRoutePickContextMenu() {
+    const m = document.getElementById('addFlightRoutePickContextMenu');
+    if (m) m.style.display = 'none';
+}
+
+function showAddFlightRoutePickContextMenu(clientX, clientY) {
+    const m = document.getElementById('addFlightRoutePickContextMenu');
+    if (!m) return;
+    m.style.display = 'block';
+    const place = () => {
+        const w = m.offsetWidth || 160;
+        const h = m.offsetHeight || 80;
+        m.style.left = `${Math.max(8, Math.min(clientX + 4, window.innerWidth - w - 8))}px`;
+        m.style.top = `${Math.max(8, Math.min(clientY + 4, window.innerHeight - h - 8))}px`;
+    };
+    place();
+    requestAnimationFrame(place);
+}
+
+function addFlightRoutePickWaypointOnRoute(route, wpId) {
+    return !!(route?.waypointIds && route.waypointIds.includes(wpId));
+}
+
+function clearExerciseEditorAddFlightRoutePickPending() {
+    addFlightRoutePickPendingRoute = null;
+}
+
+function handleExerciseEditorAddFlightRouteLinePick(routeId) {
+    const routes = currentEditingSector?.routes || [];
+    const route = routes.find(r => r && r.id === routeId);
+    if (!route) return;
+
+    if (addFlightRoutePickPendingRoute && addFlightRoutePickPendingRoute.routeId === routeId) {
+        clearExerciseEditorAddFlightRoutePickPending();
+        try { drawExerciseEditorCanvas(); } catch (e) {}
+        return;
+    }
+
+    if (addFlightRoutePickTryRemoveRouteFromSequence(routeId)) {
+        clearExerciseEditorAddFlightRoutePickPending();
+        try { drawExerciseEditorCanvas(); } catch (e) {}
+        return;
+    }
+
+    const last = addFlightRoutePickSequence[addFlightRoutePickSequence.length - 1];
+    if (!last || last.kind !== 'wp') {
+        alert('Select first a waypoint on this route');
+        return;
+    }
+    if (!addFlightRoutePickWaypointOnRoute(route, last.id)) {
+        alert('Select first a waypoint on this route');
+        return;
+    }
+    addFlightRoutePickPendingRoute = {
+        routeId: route.id,
+        routeName: (route.name || '').toString(),
+        fromWpId: last.id
+    };
+    try { drawExerciseEditorCanvas(); } catch (e) {}
+}
+
+function addFlightRoutePickTryRemoveRouteFromSequence(routeId) {
+    for (let i = addFlightRoutePickSequence.length - 1; i >= 0; i--) {
+        const e = addFlightRoutePickSequence[i];
+        if (e.kind === 'route' && e.routeId === routeId) {
+            const toId = e.toWpId;
+            addFlightRoutePickSequence.splice(i, 1);
+            if (i < addFlightRoutePickSequence.length && addFlightRoutePickSequence[i]?.kind === 'wp' && addFlightRoutePickSequence[i].id === toId) {
+                addFlightRoutePickSequence.splice(i, 1);
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+function commitExerciseEditorAddFlightRouteEndpoint(wp) {
+    const pr = addFlightRoutePickPendingRoute;
+    if (!pr || !wp) return;
+    const routes = currentEditingSector?.routes || [];
+    const route = routes.find(r => r && r.id === pr.routeId);
+    if (!route || !addFlightRoutePickWaypointOnRoute(route, wp.id)) {
+        alert('You first need to select an endpoint on this route');
+        return;
+    }
+    if (wp.id === pr.fromWpId) {
+        alert('You first need to select an endpoint for the existing route');
+        return;
+    }
+    addFlightRoutePickSequence.push({
+        kind: 'route',
+        routeId: route.id,
+        name: (route.name || '').toString().trim(),
+        fromWpId: pr.fromWpId,
+        toWpId: wp.id
+    });
+    addFlightRoutePickSequence.push({ kind: 'wp', id: wp.id, name: (wp.name || '').trim() });
+    clearExerciseEditorAddFlightRoutePickPending();
+    try { drawExerciseEditorCanvas(); } catch (e) {}
+}
+
+function addFlightRoutePickOnMiddleClickWaypoint(wp) {
+    if (addFlightRoutePickPendingRoute) {
+        commitExerciseEditorAddFlightRouteEndpoint(wp);
+        return;
+    }
+    const last = addFlightRoutePickSequence[addFlightRoutePickSequence.length - 1];
+    if (last && last.kind === 'wp' && last.id === wp.id) {
+        addFlightRoutePickSequence.pop();
+        const L = addFlightRoutePickSequence[addFlightRoutePickSequence.length - 1];
+        if (L && L.kind === 'route' && (L.toWpId === wp.id || L.fromWpId === wp.id)) {
+            addFlightRoutePickSequence.pop();
+        }
+        clearExerciseEditorAddFlightRoutePickPending();
+        try { drawExerciseEditorCanvas(); } catch (e) {}
+        return;
+    }
+    addFlightRoutePickSequence.push({ kind: 'wp', id: wp.id, name: (wp.name || '').trim() });
+    try { drawExerciseEditorCanvas(); } catch (e) {}
+}
+
+function addFlightRoutePickOnMiddleClickCoordinate(lat, lon) {
+    if (addFlightRoutePickPendingRoute) {
+        alert('You first need to select an endpoint for the existing route');
+        return;
+    }
+    const token = coordinateTokenFromLatLon(lat, lon);
+    const last = addFlightRoutePickSequence[addFlightRoutePickSequence.length - 1];
+    if (last && last.kind === 'coord' && last.token === token) {
+        addFlightRoutePickSequence.pop();
+        try { drawExerciseEditorCanvas(); } catch (e) {}
+        return;
+    }
+    addFlightRoutePickSequence.push({ kind: 'coord', token, lat, lon });
+    try { drawExerciseEditorCanvas(); } catch (e) {}
+}
+
+function exerciseEditorRoutePickMouseDownCapture(e) {
+    if (e.button === 1 && exerciseEditorCanvas && e.target === exerciseEditorCanvas
+        && document.getElementById('editExerciseModal')?.classList.contains('active')
+        && !addFlightRoutePickActive && !addFlowPickActive && !flowRepositionPickActive) {
+        const rect = exerciseEditorCanvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        if (!exercisePreviewMiddleClickHitsLabelBounds(mx, my)) {
+            const aid = pickExercisePreviewAircraftIdAtCanvasXY(mx, my);
+            if (aid != null && tryStartExercisePreviewSpawnDragAt(aid, mx, my)) {
+                e.preventDefault();
+                e.stopPropagation();
+                return;
+            }
+        }
+    }
+    if (addFlowPickActive && exerciseEditorCanvas && e.target === exerciseEditorCanvas) {
+        if (!document.getElementById('editExerciseModal')?.classList.contains('active')) {
+            cancelAddFlowPickMode();
+            return;
+        }
+        if (document.getElementById('addFlowDetailsModal')?.classList.contains('active')) {
+            return;
+        }
+        if (e.button !== 1) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = exerciseEditorCanvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        const wpHit = findExerciseEditorWaypointAtCanvas(mx, my, 14);
+        let lat;
+        let lon;
+        if (wpHit) {
+            lat = wpHit.latitude;
+            lon = wpHit.longitude;
+        } else {
+            const ll = exerciseEditorCanvasXYToLatLon(mx, my);
+            if (!ll) return;
+            lat = ll.lat;
+            lon = ll.lon;
+        }
+        openAddFlowDetailsModal(lat, lon);
+        return;
+    }
+    if (flowRepositionPickActive && exerciseEditorCanvas && e.target === exerciseEditorCanvas) {
+        if (!document.getElementById('editExerciseModal')?.classList.contains('active')) {
+            cancelFlowRepositionPick();
+            return;
+        }
+        if (e.button !== 1) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = exerciseEditorCanvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        const wpHit = findExerciseEditorWaypointAtCanvas(mx, my, 14);
+        let lat;
+        let lon;
+        if (wpHit) {
+            lat = wpHit.latitude;
+            lon = wpHit.longitude;
+        } else {
+            const ll = exerciseEditorCanvasXYToLatLon(mx, my);
+            if (!ll) return;
+            lat = ll.lat;
+            lon = ll.lon;
+        }
+        const rid = flowRepositionTargetFlowId;
+        if (!rid || !currentEditingSectorId) {
+            cancelFlowRepositionPick();
+            return;
+        }
+        const idx = currentEditingFlows.findIndex(f => f && f.id === rid);
+        if (idx === -1) {
+            cancelFlowRepositionPick();
+            return;
+        }
+        currentEditingFlows[idx] = { ...currentEditingFlows[idx], lat, lon };
+        persistSectorFlowsToCache(currentEditingSectorId, currentEditingFlows);
+        pendingFlowPickLat = lat;
+        pendingFlowPickLon = lon;
+        flowRepositionPickActive = false;
+        flowRepositionTargetFlowId = null;
+        flowMapPickHoverWpId = null;
+        const hint = document.getElementById('editExerciseAddFlowHint');
+        if (hint) hint.style.display = 'none';
+        try { drawExerciseEditorCanvas(); } catch (e) {}
+        openFlowDetailsModalForEdit(rid);
+        return;
+    }
+    if (!addFlightRoutePickActive || !exerciseEditorCanvas || e.target !== exerciseEditorCanvas) return;
+    if (!document.getElementById('editExerciseModal')?.classList.contains('active')) {
+        addFlightRoutePickActive = false;
+        return;
+    }
+    if (e.button !== 1) return;
+    e.preventDefault();
+    e.stopPropagation();
+    hideExerciseEditorRouteDisambigPanel();
+    hideAddFlightRoutePickContextMenu();
+
+    const rect = exerciseEditorCanvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+
+    const wpHit = findExerciseEditorWaypointAtCanvas(mx, my, 14);
+    if (wpHit) {
+        addFlightRoutePickOnMiddleClickWaypoint(wpHit);
+        return;
+    }
+
+    const near = findExerciseEditorRouteIdsNearCanvas(mx, my, 12);
+    if (near.length > 1) {
+        showExerciseEditorRouteDisambigPanel(near, e.clientX, e.clientY);
+        return;
+    }
+    if (near.length === 1) {
+        handleExerciseEditorAddFlightRouteLinePick(near[0]);
+        return;
+    }
+
+    const ll = exerciseEditorCanvasXYToLatLon(mx, my);
+    if (ll) {
+        if (!addFlightRoutePickSequence.length) {
+            addFlightRoutePickOnMiddleClickCoordinate(ll.lat, ll.lon);
+            return;
+        }
+        addFlightRoutePickOnMiddleClickCoordinate(ll.lat, ll.lon);
+    }
+}
+
+function exerciseEditorCanvasMouseMoveRoutePickHover(e) {
+    if ((addFlowPickActive || flowRepositionPickActive) && exerciseEditorCanvas && e.target === exerciseEditorCanvas) {
+        const rect = exerciseEditorCanvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        const wp = findExerciseEditorWaypointAtCanvas(mx, my, 14);
+        const nextWp = wp?.id ?? null;
+        if (nextWp === flowMapPickHoverWpId) return;
+        flowMapPickHoverWpId = nextWp;
+        if (addFlowPickHoverRaf != null) return;
+        addFlowPickHoverRaf = requestAnimationFrame(() => {
+            addFlowPickHoverRaf = null;
+            if (addFlowPickActive || flowRepositionPickActive) try { drawExerciseEditorCanvas(); } catch (err) {}
+        });
+        return;
+    }
+    if (!addFlightRoutePickActive || !exerciseEditorCanvas || e.target !== exerciseEditorCanvas) return;
+    const rect = exerciseEditorCanvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const wp = findExerciseEditorWaypointAtCanvas(mx, my, 14);
+    const nextWp = wp?.id ?? null;
+    const near = findExerciseEditorRouteIdsNearCanvas(mx, my, 12);
+    const same = nextWp === addFlightRoutePickHoverWpId &&
+        near.length === addFlightRoutePickHoverRouteIds.length &&
+        near.every((id, i) => id === addFlightRoutePickHoverRouteIds[i]);
+    if (same) return;
+    addFlightRoutePickHoverWpId = nextWp;
+    addFlightRoutePickHoverRouteIds = near;
+    if (addFlightRoutePickHoverRaf != null) return;
+    addFlightRoutePickHoverRaf = requestAnimationFrame(() => {
+        addFlightRoutePickHoverRaf = null;
+        if (addFlightRoutePickActive) try { drawExerciseEditorCanvas(); } catch (err) {}
+    });
+}
+
+function drawExerciseEditorRoutePickOverlay(ctx, waypoints, routes, centre, lonScale, originX, originY) {
+    const drawRoutePolyline = (route, stroke, lineWidth) => {
+        const ids = route?.waypointIds || [];
+        if (ids.length < 2) return;
+        const pts = ids.map(id => waypoints.find(w => w && w.id === id)).filter(w => w && isFinite(w.latitude) && isFinite(w.longitude));
+        if (pts.length < 2) return;
+        ctx.beginPath();
+        let started = false;
+        pts.forEach(p => {
+            const relLon = centre ? (p.longitude - centre.longitude) : p.longitude;
+            const relLat = centre ? (p.latitude - centre.latitude) : p.latitude;
+            const x = originX + relLon * exerciseEditorZoom * lonScale;
+            const y = originY - relLat * exerciseEditorZoom;
+            if (!isFinite(x) || !isFinite(y)) return;
+            if (!started) { ctx.moveTo(x, y); started = true; }
+            else ctx.lineTo(x, y);
+        });
+        if (started) {
+            ctx.strokeStyle = stroke;
+            ctx.lineWidth = lineWidth;
+            ctx.stroke();
+        }
+    };
+
+    if (addFlightRoutePickHoverRouteIds.length) {
+        ctx.save();
+        routes.forEach(r => {
+            if (r && addFlightRoutePickHoverRouteIds.includes(r.id)) {
+                drawRoutePolyline(r, 'rgba(255, 193, 7, 0.95)', 5);
+            }
+        });
+        ctx.restore();
+    }
+
+    if (addFlightRoutePickPendingRoute) {
+        const pr = addFlightRoutePickPendingRoute;
+        const route = routes.find(r => r && r.id === pr.routeId);
+        if (route) {
+            ctx.save();
+            drawRoutePolyline(route, 'rgba(255, 152, 0, 0.9)', 6);
+            ctx.restore();
+        }
+    }
+
+    if (addFlightRoutePickHoverWpId) {
+        const w = waypoints.find(wp => wp && wp.id === addFlightRoutePickHoverWpId);
+        if (w && isFinite(w.latitude) && isFinite(w.longitude)) {
+            const xy = exerciseEditorLatLonToCanvasXY(w.latitude, w.longitude);
+            if (xy) {
+                ctx.save();
+                ctx.strokeStyle = 'rgba(255, 193, 7, 0.95)';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(xy.x, xy.y, 12, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+    }
+
+    const rStr = addFlightRoutePickEntriesToRouteString();
+    if (rStr.trim() && currentEditingSector) {
+        const { points, error } = computeExerciseRoutePoints(rStr, currentEditingSector.waypoints, currentEditingSector.routes);
+        if (!error && points.length >= 1) {
+            ctx.save();
+            ctx.strokeStyle = '#00c853';
+            ctx.fillStyle = '#00c853';
+            ctx.lineWidth = 4;
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            let started = false;
+            points.forEach(p => {
+                const xy = exerciseEditorLatLonToCanvasXY(p.lat, p.lon);
+                if (!xy) return;
+                if (!started) { ctx.moveTo(xy.x, xy.y); started = true; }
+                else ctx.lineTo(xy.x, xy.y);
+            });
+            if (started) ctx.stroke();
+            points.forEach(p => {
+                const xy = exerciseEditorLatLonToCanvasXY(p.lat, p.lon);
+                if (!xy) return;
+                ctx.beginPath();
+                ctx.arc(xy.x, xy.y, 5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.strokeStyle = '#1b5e20';
+                ctx.lineWidth = 2;
+                ctx.arc(xy.x, xy.y, 5, 0, Math.PI * 2);
+                ctx.stroke();
+            });
+            ctx.restore();
+        }
+    }
+}
+
+function startAddFlightRoutePickOnMap() {
+    if (!currentEditingSector) {
+        alert('No airspace loaded for this exercise.');
+        return;
+    }
+    if (!document.getElementById('editExerciseModal')?.classList.contains('active')) {
+        alert('Open Edit Exercise first so the map is visible.');
+        return;
+    }
+    addFlightRoutePickReturnModal = 'addFlight';
+    hideExerciseEditorRouteDisambigPanel();
+    hideAddFlightRoutePickContextMenu();
+    addFlightRoutePickActive = true;
+    addFlightRoutePickSequence = [];
+    clearExerciseEditorAddFlightRoutePickPending();
+    addFlightRoutePickHoverWpId = null;
+    addFlightRoutePickHoverRouteIds = [];
+    const banner = document.getElementById('addFlightRoutePickBanner');
+    if (banner) banner.style.display = 'block';
+    closeModal('addFlightModal');
+    setTimeout(() => {
+        initExerciseEditorCanvas();
+        try { drawExerciseEditorCanvas(); } catch (e) {}
+    }, 80);
+}
+
+function finishAddFlightRoutePickUseRoute() {
+    hideAddFlightRoutePickContextMenu();
+    if (addFlightRoutePickPendingRoute) {
+        alert('You first need to select an endpoint for the existing route');
+        return;
+    }
+    const str = addFlightRoutePickEntriesToRouteString();
+    if (!str.trim()) {
+        alert('Pick at least one waypoint or coordinate for the route.');
+        return;
+    }
+    if (currentEditingSector && Array.isArray(currentEditingSector.waypoints) && Array.isArray(currentEditingSector.routes)) {
+        const { error, points } = computeExerciseRoutePoints(str, currentEditingSector.waypoints, currentEditingSector.routes);
+        if (error) {
+            alert(error);
+            return;
+        }
+        if (!points.length) {
+            alert('Route must resolve to at least one track point.');
+            return;
+        }
+    }
+    if (addFlightRoutePickReturnModal === 'subFlow') {
+        const subRoute = document.getElementById('subFlowRouteInput');
+        if (subRoute) subRoute.value = str;
+        addFlightRoutePickActive = false;
+        addFlightRoutePickReturnModal = 'addFlight';
+        const banner = document.getElementById('addFlightRoutePickBanner');
+        if (banner) banner.style.display = 'none';
+        hideExerciseEditorRouteDisambigPanel();
+        try { drawExerciseEditorCanvas(); } catch (e) {}
+        reopenFlowDetailsAndCreateSubFlowModals();
+        return;
+    }
+    const flightRoute = document.getElementById('flightRoute');
+    if (flightRoute) flightRoute.value = str;
+    addFlightRoutePickActive = false;
+    addFlightRoutePickReturnModal = 'addFlight';
+    const banner = document.getElementById('addFlightRoutePickBanner');
+    if (banner) banner.style.display = 'none';
+    hideExerciseEditorRouteDisambigPanel();
+    try { drawExerciseEditorCanvas(); } catch (e) {}
+    openModal('addFlightModal');
+}
+
+function cancelAddFlightRoutePickMode() {
+    addFlightRoutePickActive = false;
+    clearExerciseEditorAddFlightRoutePickPending();
+    addFlightRoutePickSequence = [];
+    const banner = document.getElementById('addFlightRoutePickBanner');
+    if (banner) banner.style.display = 'none';
+    hideExerciseEditorRouteDisambigPanel();
+    hideAddFlightRoutePickContextMenu();
+    try { drawExerciseEditorCanvas(); } catch (e) {}
+    const returnTo = addFlightRoutePickReturnModal;
+    addFlightRoutePickReturnModal = 'addFlight';
+    if (returnTo === 'subFlow') {
+        reopenFlowDetailsAndCreateSubFlowModals();
+    } else {
+        openModal('addFlightModal');
+    }
+}
+
+/** Edit Exercise preview: current positions only — horizontal < 5 NM and Mode C vertical < STCA_VERTICAL_SEP_FT ft (same rule as sim STCA at k=0). */
+function computeExercisePreviewProximityConflictIds(acClones, previewSec, radarSec) {
+    const conflictIds = new Set();
+    if (!acClones || acClones.length < 2) return conflictIds;
+    const interval = Math.max(1, parseInt(radarSec, 10) || 1);
+    const hMaxNm = 5;
+    const items = [];
+    for (const ac of acClones) {
+        if (!ac || !ac.id) continue;
+        const spawn = parseInt(ac.spawnTimeSec, 10) || 0;
+        if (!Number.isFinite(previewSec) || previewSec < spawn) continue;
+        const st = getAircraftPositionAtRadarUpdate(ac, previewSec, interval);
+        if (!st || !isFinite(st.lat) || !isFinite(st.lon)) continue;
+        const ft = Number(ac.publishedModeCFeet ?? ac.modeCFeet);
+        if (!isFinite(ft)) continue;
+        items.push({ id: ac.id, lat: st.lat, lon: st.lon, altFeet: ft });
+    }
+    for (let i = 0; i < items.length; i++) {
+        for (let j = i + 1; j < items.length; j++) {
+            const a = items[i];
+            const b = items[j];
+            const distNm = calculateNauticalMiles(a.lat, a.lon, b.lat, b.lon);
+            if (!isFinite(distNm) || distNm >= hMaxNm) continue;
+            const vertSepFt = Math.abs(a.altFeet - b.altFeet);
+            if (vertSepFt >= STCA_VERTICAL_SEP_FT) continue;
+            conflictIds.add(a.id);
+            conflictIds.add(b.id);
+        }
+    }
+    return conflictIds;
+}
+
+/** Preview-time aircraft on the exercise editor map (same physics + label style as simulation). */
+function drawExerciseEditorPreviewAircraftLayer(ctx, centre, lonScale, originX, originY) {
+    const slider = document.getElementById('exercisePreviewTimeSlider');
+    if (!slider || slider.disabled) return;
+    if (!currentEditingExerciseId || !currentEditingSector) return;
+    if (simulationJoinedSessionId) return;
+
+    const previewSec = parseInt(slider.value, 10);
+    if (!Number.isFinite(previewSec) || previewSec < 0) return;
+
+    exercisePreviewAircraftLabelBounds = [];
+    exercisePreviewAircraftSymbolBounds = [];
+
+    const tracks = getExercisePreviewTracksCached();
+    if (!tracks.length) return;
+
+    const trackIds = new Set(tracks.map(t => t && t.id).filter(Boolean));
+    exercisePreviewLabelZOrder = exercisePreviewLabelZOrder.filter(id => trackIds.has(id));
+    tracks.forEach(t => {
+        if (t && t.id && !exercisePreviewLabelZOrder.includes(t.id)) exercisePreviewLabelZOrder.push(t.id);
+    });
+
+    const radarSecRaw = simulationSettings?.radarUpdateSeconds ?? SIM_SETTINGS_DEFAULTS.radarUpdateSeconds;
+    const radarSec = Math.max(1, parseInt(radarSecRaw, 10) || SIM_SETTINGS_DEFAULTS.radarUpdateSeconds);
+
+    const acClones = [];
+    tracks.forEach(ac => {
+        if (!ac) return;
+        let clone;
+        try {
+            clone = JSON.parse(JSON.stringify(ac));
+        } catch (e) {
+            clone = { ...ac };
+        }
+        const savedOff = exercisePreviewLabelOffsetsByAircraftId[clone.id];
+        if (savedOff && Number.isFinite(savedOff.labelOffsetX) && Number.isFinite(savedOff.labelOffsetY)) {
+            clone.labelOffsetX = savedOff.labelOffsetX;
+            clone.labelOffsetY = savedOff.labelOffsetY;
+            clone.labelLeaderOffsetToCenter = !!savedOff.labelLeaderOffsetToCenter;
+        }
+        acClones.push(clone);
+    });
+
+    integrateExercisePreviewAircraftBatch(acClones, previewSec, radarSec);
+
+    const previewProximityConflictIds = computeExercisePreviewProximityConflictIds(acClones, previewSec, radarSec);
+    const previewConflictLabelColor = '#dc2626';
+
+    const acColor = simulationStyle?.aircraft?.targetColor || '#111827';
+    const labelColor = simulationStyle?.labels?.textColor || '#111827';
+    const modeSColor = simulationStyle?.modeS?.color || SIM_STYLE_DEFAULTS.modeS.color;
+    const rPx = 6;
+    const padX = 6;
+    const padY = 5;
+    const labelFontSize = Math.min(24, Math.max(8, parseInt(simulationMap?.labelSize ?? SIM_MAP_DEFAULTS.labelSize, 10) || SIM_MAP_DEFAULTS.labelSize));
+    const lineH = Math.round(labelFontSize + 2);
+
+    acClones.forEach(acWork => {
+        if (!acWork) return;
+        const state = getAircraftPositionAtRadarUpdate(acWork, previewSec, radarSec);
+        if (!state || !isFinite(state.lat) || !isFinite(state.lon)) return;
+        applyExercisePreviewLabelSpeedState(acWork, state);
+
+        let relLon = state.lon;
+        let relLat = state.lat;
+        if (centre && isFinite(centre.longitude) && isFinite(centre.latitude)) {
+            relLon = state.lon - centre.longitude;
+            relLat = state.lat - centre.latitude;
+        }
+        const x = originX + relLon * exerciseEditorZoom * lonScale;
+        const y = originY - relLat * exerciseEditorZoom;
+        if (!isFinite(x) || !isFinite(y)) return;
+
+        ctx.fillStyle = acColor;
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(x, y, rPx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        exercisePreviewAircraftSymbolBounds.push({ aircraftId: acWork.id, x, y, r: rPx });
+
+        const lines = getLabelLayoutLinesForAircraft(acWork, state, { showFreeText: false });
+        if (!lines.length) return;
+        const segLines = getLabelLayoutSegmentsForAircraft(acWork, state, { showFreeText: false });
+
+        let maxW = 0;
+        for (let li = 0; li < lines.length; li++) {
+            const fs = (li === 0) ? labelFontSize : Math.min(24, Math.max(8, labelFontSize));
+            ctx.font = (li === 0) ? `bold ${fs}px Arial` : `${fs}px Arial`;
+            const tw = ctx.measureText(lines[li] || ' ').width;
+            if (tw > maxW) maxW = tw;
+        }
+        const w = maxW + padX * 2;
+        const h = padY * 2 + lineH * lines.length;
+
+        let cxOff = Number.isFinite(acWork.labelOffsetX) ? acWork.labelOffsetX : 28;
+        let cyOff = Number.isFinite(acWork.labelOffsetY) ? acWork.labelOffsetY : -28;
+        if (!acWork.labelLeaderOffsetToCenter) {
+            cxOff += w / 2;
+            cyOff += h / 2;
+        }
+        const labelMidX = x + cxOff;
+        const labelMidY = y + cyOff;
+        const lx = labelMidX - w / 2;
+        const ly = labelMidY - h / 2;
+
+        const labelStcaConflict = previewProximityConflictIds.has(acWork.id);
+        const labelTextColor = labelStcaConflict ? previewConflictLabelColor : labelColor;
+
+        ctx.strokeStyle = labelTextColor;
+        ctx.lineWidth = 1;
+        const rx = lx;
+        const ry = ly;
+        const rw = w;
+        const rh = h;
+        const lmx = labelMidX;
+        const lmy = labelMidY;
+        const insideA = x >= rx && x <= rx + rw && y >= ry && y <= ry + rh;
+        const insideB = lmx >= rx && lmx <= rx + rw && lmy >= ry && lmy <= ry + rh;
+        ctx.beginPath();
+        let drewLeader = false;
+        if (!insideA && insideB) {
+            const tHit = segmentFirstBoundaryT(x, y, lmx, lmy, rx, ry, rw, rh);
+            if (tHit != null && isFinite(tHit)) {
+                const ex = x + tHit * (lmx - x);
+                const ey = y + tHit * (lmy - y);
+                ctx.moveTo(x, y);
+                ctx.lineTo(ex, ey);
+                drewLeader = true;
+            }
+        } else if (!insideA && !insideB) {
+            ctx.moveTo(x, y);
+            ctx.lineTo(lmx, lmy);
+            drewLeader = true;
+        }
+        if (drewLeader) ctx.stroke();
+
+        ctx.fillStyle = hexToRgba(simulationStyle?.labels?.backgroundColor || '#ffffff', 0.92);
+        ctx.strokeStyle = labelStcaConflict ? previewConflictLabelColor : 'rgba(0,0,0,0.55)';
+        ctx.lineWidth = labelStcaConflict ? 2 : 1;
+        ctx.beginPath();
+        ctx.rect(lx, ly, w, h);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        let ty = ly + padY;
+        for (let li = 0; li < lines.length; li++) {
+            const fs = (li === 0) ? labelFontSize : Math.min(24, Math.max(8, labelFontSize));
+            ctx.font = (li === 0) ? `bold ${fs}px Arial` : `${fs}px Arial`;
+            const segs = Array.isArray(segLines) ? segLines[li] : null;
+            if (Array.isArray(segs) && segs.length) {
+                const spaceW = ctx.measureText(' ').width || 4;
+                let cx = lx + padX;
+                segs.forEach(seg => {
+                    const txt = (seg?.text || '').toString();
+                    if (!txt) return;
+                    const segKind = (seg?.kind || '').toString();
+                    let col = labelTextColor;
+                    if (!labelStcaConflict) {
+                        if (segKind === 'mode_s') col = modeSColor;
+                        else if (segKind === 'selected_speed') col = seg?.color || '#F87171';
+                    }
+                    ctx.fillStyle = col;
+                    ctx.fillText(txt, cx, ty);
+                    cx += ctx.measureText(txt).width + spaceW;
+                });
+            } else {
+                ctx.fillStyle = labelTextColor;
+                ctx.fillText(lines[li] || '', lx + padX, ty);
+            }
+            ty += lineH;
+        }
+
+        exercisePreviewAircraftLabelBounds.push({
+            aircraftId: acWork.id,
+            x: lx,
+            y: ly,
+            w,
+            h,
+            acX: x,
+            acY: y
+        });
+    });
 }
 
 function drawExerciseEditorCanvas() {
@@ -2824,9 +5605,12 @@ function drawExerciseEditorCanvas() {
     const routes = currentEditingSector.routes || [];
     const boundaries = getBoundariesFromSectorForSimulation(currentEditingSector);
     const centre = waypoints.find(wp => isCenterWaypointName(wp?.name));
+    const lonScale = getExerciseEditorLonCosScale(waypoints);
 
     const originX = exerciseEditorCanvas.width / 2 + exerciseEditorPanX;
     const originY = exerciseEditorCanvas.height / 2 + exerciseEditorPanY;
+
+    drawExerciseEditorFlowsLayer(ctx);
 
     // Boundaries
     ctx.strokeStyle = '#0000ff';
@@ -2839,7 +5623,7 @@ function drawExerciseEditorCanvas() {
         pts.forEach(p => {
             const relLon = centre ? (p.longitude - centre.longitude) : p.longitude;
             const relLat = centre ? (p.latitude - centre.latitude) : p.latitude;
-            const x = originX + relLon * exerciseEditorZoom;
+            const x = originX + relLon * exerciseEditorZoom * lonScale;
             const y = originY - relLat * exerciseEditorZoom;
             if (!isFinite(x) || !isFinite(y)) return;
             if (!started) { ctx.moveTo(x, y); started = true; }
@@ -2850,7 +5634,7 @@ function drawExerciseEditorCanvas() {
             const p0 = pts[0];
             const relLon0 = centre ? (p0.longitude - centre.longitude) : p0.longitude;
             const relLat0 = centre ? (p0.latitude - centre.latitude) : p0.latitude;
-            ctx.lineTo(originX + relLon0 * exerciseEditorZoom, originY - relLat0 * exerciseEditorZoom);
+            ctx.lineTo(originX + relLon0 * exerciseEditorZoom * lonScale, originY - relLat0 * exerciseEditorZoom);
             ctx.stroke();
         }
     });
@@ -2868,7 +5652,7 @@ function drawExerciseEditorCanvas() {
         pts.forEach(p => {
             const relLon = centre ? (p.longitude - centre.longitude) : p.longitude;
             const relLat = centre ? (p.latitude - centre.latitude) : p.latitude;
-            const x = originX + relLon * exerciseEditorZoom;
+            const x = originX + relLon * exerciseEditorZoom * lonScale;
             const y = originY - relLat * exerciseEditorZoom;
             if (!isFinite(x) || !isFinite(y)) return;
             if (!started) { ctx.moveTo(x, y); started = true; }
@@ -2877,12 +5661,86 @@ function drawExerciseEditorCanvas() {
         if (started) ctx.stroke();
     });
 
+    // Airports + runways (magenta), same style as Edit Airspace
+    try {
+        const MAGENTA = '#ff00ff';
+        ctx.save();
+        ctx.strokeStyle = MAGENTA;
+        ctx.fillStyle = MAGENTA;
+        ctx.lineWidth = 2;
+        ctx.font = 'bold 12px Arial';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+
+        const airports = Array.isArray(currentEditingSector.airports) ? currentEditingSector.airports : [];
+        airports.forEach(ap => {
+            if (!ap) return;
+            const icao = normalizeAirportIcao(ap.icao);
+            const arpLat = Number(ap.arpLat);
+            const arpLon = Number(ap.arpLon);
+            if (!isFinite(arpLat) || !isFinite(arpLon)) return;
+            let relLon = arpLon;
+            let relLat = arpLat;
+            if (centre && isFinite(centre.longitude) && isFinite(centre.latitude)) {
+                relLon = arpLon - centre.longitude;
+                relLat = arpLat - centre.latitude;
+            }
+            const px = originX + relLon * exerciseEditorZoom * lonScale;
+            const py = originY - relLat * exerciseEditorZoom;
+            if (!isFinite(px) || !isFinite(py)) return;
+
+            const s = 6;
+            ctx.fillRect(px - s / 2, py - s / 2, s, s);
+            if (icao) ctx.fillText(icao, px + 8, py - 8);
+
+            const runways = Array.isArray(ap.runways) ? ap.runways : [];
+            runways.forEach(rw => {
+                const a = rw?.endA;
+                const b = rw?.endB;
+                const aLat = Number(a?.lat);
+                const aLon = Number(a?.lon);
+                const bLat = Number(b?.lat);
+                const bLon = Number(b?.lon);
+                if (![aLat, aLon, bLat, bLon].every(isFinite)) return;
+                let raLon = aLon;
+                let raLat = aLat;
+                let rbLon = bLon;
+                let rbLat = bLat;
+                if (centre && isFinite(centre.longitude) && isFinite(centre.latitude)) {
+                    raLon = aLon - centre.longitude;
+                    raLat = aLat - centre.latitude;
+                    rbLon = bLon - centre.longitude;
+                    rbLat = bLat - centre.latitude;
+                }
+                const pax = originX + raLon * exerciseEditorZoom * lonScale;
+                const pay = originY - raLat * exerciseEditorZoom;
+                const pbx = originX + rbLon * exerciseEditorZoom * lonScale;
+                const pby = originY - rbLat * exerciseEditorZoom;
+                if (![pax, pay, pbx, pby].every(isFinite)) return;
+
+                ctx.beginPath();
+                ctx.moveTo(pax, pay);
+                ctx.lineTo(pbx, pby);
+                ctx.stroke();
+
+                const aName = normalizeRunwayDesignator(a?.name);
+                const bName = normalizeRunwayDesignator(b?.name);
+                if (aName) ctx.fillText(aName, pax + 6, pay - 10);
+                if (bName) ctx.fillText(bName, pbx + 6, pby - 10);
+            });
+        });
+
+        ctx.restore();
+    } catch (e) {
+        try { ctx.restore(); } catch (e2) {}
+    }
+
     // Waypoints
     waypoints.forEach(wp => {
         if (!wp || !isFinite(wp.latitude) || !isFinite(wp.longitude)) return;
         const relLon = centre ? (wp.longitude - centre.longitude) : wp.longitude;
         const relLat = centre ? (wp.latitude - centre.latitude) : wp.latitude;
-        const x = originX + relLon * exerciseEditorZoom;
+        const x = originX + relLon * exerciseEditorZoom * lonScale;
         const y = originY - relLat * exerciseEditorZoom;
         if (!isFinite(x) || !isFinite(y)) return;
         ctx.fillStyle = '#000000';
@@ -2902,6 +5760,14 @@ function drawExerciseEditorCanvas() {
             ctx.fillText(wp.name, x, y + 10);
         }
     });
+
+    drawExerciseEditorFlowPickWaypointHighlight(ctx, waypoints);
+
+    drawExerciseEditorPreviewAircraftLayer(ctx, centre, lonScale, originX, originY);
+
+    if (addFlightRoutePickActive) {
+        drawExerciseEditorRoutePickOverlay(ctx, waypoints, routes, centre, lonScale, originX, originY);
+    }
 }
 
 // Populate sector select dropdown
@@ -2910,10 +5776,10 @@ function populateSectorSelect() {
     const sectors = getSectors();
     
     // Clear existing options except the first one
-    select.innerHTML = '<option value="">-- Select a Sector --</option>';
+    select.innerHTML = '<option value="">Select an Airspace</option>';
     
     if (sectors.length === 0) {
-        select.innerHTML += '<option value="" disabled>No sectors available. Create a sector first.</option>';
+        select.innerHTML += '<option value="" disabled>No airspaces available. Create an airspace first.</option>';
         return;
     }
     
@@ -2930,10 +5796,10 @@ function populateSectorSelectForEdit() {
     const select = document.getElementById('sectorSelectForEdit');
     const sectors = getSectors();
     
-    select.innerHTML = '<option value="">-- Select Sector to Edit --</option>';
+    select.innerHTML = '<option value="">Select an Airspace</option>';
     
     if (sectors.length === 0) {
-        select.innerHTML += '<option value="" disabled>No sectors available. Create a sector first.</option>';
+        select.innerHTML += '<option value="" disabled>No airspaces available. Create an airspace first.</option>';
         return;
     }
     
@@ -2991,6 +5857,15 @@ let sectorMapRouteDeleteDisambigVisible = false;
 let sectorMapRouteDeleteDisambigRouteIds = [];
 let sectorMapRouteDeleteBoxHoverRouteId = null;
 let pendingDeleteRouteId = null;
+/** Map: context Delete ATC Sector — hover highlights sector boundaries red → click to delete. */
+let sectorMapAtcSectorDeleteActive = false;
+let sectorMapAtcSectorDeleteHoverSegmentIds = [];
+let sectorMapAtcSectorDeleteHoverRaf = null;
+let sectorMapAtcSectorDeleteDisambigVisible = false;
+/** @type {string[]} */
+let sectorMapAtcSectorDeleteDisambigIds = [];
+let sectorMapAtcSectorDeleteBoxHoverId = null;
+let pendingDeleteAtcSectorId = null;
 /** Map: context Edit Route → pick route like Delete, then edit draft on canvas (green dashed). */
 let sectorMapRouteEditActive = false;
 let sectorMapRouteEditTargetRouteId = null;
@@ -3015,6 +5890,40 @@ let sectorMapRouteEditDragAnchorX = null;
 let sectorMapRouteEditDragAnchorY = null;
 let sectorMapRouteEditDragCursorX = null;
 let sectorMapRouteEditDragCursorY = null;
+/** Map: context Add ATC Sector → middle-click chain (waypoints, existing boundary verts, or free points) → close on first point. */
+let sectorMapAddAtcSectorActive = false;
+/** @type {Array<{ kind:'waypoint', id:string }|{ kind:'atcVertex', atcId:string, ptIndex:number }|{ kind:'free', uid:string, latitude:number, longitude:number, name:string }>} */
+let sectorMapAddAtcSectorSelection = [];
+let sectorMapAddAtcSectorHoverWaypointId = null;
+/** Hover on existing boundary vertex: `${atcSectorId}:${pointIndex}` */
+let sectorMapAddAtcSectorHoverAtcKey = null;
+let sectorMapAddAtcSectorHoverFreeUid = null;
+let sectorMapAddAtcSectorHoverRaf = null;
+let sectorMapAddAtcSectorFreeSeq = 0;
+/** Map: Edit ATC Sectors — pick boundary segment (like routes), then edit draft with red polyline. */
+let sectorMapAtcSectorEditActive = false;
+let sectorMapAtcSectorEditTargetId = null;
+/** @type {Array<{ kind:'waypoint', id:string }|{ kind:'atcVertex', atcId:string, ptIndex:number }|{ kind:'free', uid:string, latitude:number, longitude:number, name:string }>} */
+let sectorMapAtcSectorEditDraftPoints = [];
+/** Snapshot for cancel: { id, points } */
+let sectorMapAtcSectorEditOriginalBoundary = null;
+let sectorMapAtcSectorEditPickHoverSegmentIds = [];
+let sectorMapAtcSectorEditPickHoverRaf = null;
+let sectorMapAtcSectorEditPickDisambigVisible = false;
+let sectorMapAtcSectorEditPickDisambigIds = [];
+let sectorMapAtcSectorEditPickBoxHoverId = null;
+let sectorMapAtcSectorEditHoverWaypointId = null;
+let sectorMapAtcSectorEditDraftHoverRaf = null;
+let sectorMapAtcSectorEditHoverAtcKey = null;
+let sectorMapAtcSectorEditDragType = null;
+let sectorMapAtcSectorEditInsertSegIndex = null;
+let sectorMapAtcSectorEditDragAnchorX = null;
+let sectorMapAtcSectorEditDragAnchorY = null;
+let sectorMapAtcSectorEditDragCursorX = null;
+let sectorMapAtcSectorEditDragCursorY = null;
+let sectorMapAtcSectorEditDragAcquireWaypointId = null;
+let sectorMapAtcSectorEditDragAcquireAtcKey = null;
+let sectorMapAtcSectorEditFreeSeq = 0;
 /** Edit Airspace: middle-click drag distance tool (isolated from simulation `measurements`). */
 let sectorMapIsMeasuring = false;
 let sectorMapMeasureMiddleDown = false;
@@ -12572,6 +15481,31 @@ function getSectorMapLonCosScale() {
     return c;
 }
 
+/** Equirectangular lon scale for Edit Exercise map (same cos(refLat) idea as {@link getSectorMapLonCosScale}). */
+function getExerciseEditorLonCosScale(waypointsList) {
+    const wps = Array.isArray(waypointsList) ? waypointsList : [];
+    const centre = wps.find(wp => isCenterWaypointName(wp?.name));
+    if (centre && isFinite(centre.latitude)) {
+        const c = Math.cos((centre.latitude * Math.PI) / 180);
+        if (isFinite(c) && Math.abs(c) >= 1e-10) return c;
+        return 1;
+    }
+    let sum = 0;
+    let n = 0;
+    for (let i = 0; i < wps.length; i++) {
+        const wp = wps[i];
+        if (wp && isFinite(wp.latitude)) {
+            sum += wp.latitude;
+            n++;
+        }
+    }
+    if (n === 0) return 1;
+    const refLat = sum / n;
+    const c = Math.cos((refLat * Math.PI) / 180);
+    if (!isFinite(c) || Math.abs(c) < 1e-10) return 1;
+    return c;
+}
+
 // Simulation canvas: screen (canvas) coords to lat/lon
 function simulationScreenToLatLon(screenX, screenY) {
     if (!simulationCanvas || !window.simulationData) return null;
@@ -16008,7 +18942,7 @@ function setupCanvasInteractions() {
     canvas.addEventListener('mousedown', function(e) {
         if (e.button === 1) {
             if (!document.getElementById('editSectorModal')?.classList.contains('active')) return;
-            if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive || sectorMapAddRoutePickingActive || sectorMapRouteDeleteActive || sectorMapRouteEditActive) return;
+            if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive || sectorMapAddRoutePickingActive || sectorMapRouteDeleteActive || sectorMapRouteEditActive || sectorMapAddAtcSectorActive || sectorMapAtcSectorEditActive || sectorMapAtcSectorDeleteActive) return;
             if (e.target !== canvas) return;
             const px = eventToSectorCanvasPixel(e);
             if (!px) return;
@@ -16051,7 +18985,7 @@ function setupCanvasInteractions() {
             canvas.style.cursor = 'grabbing';
             return;
         }
-        if (sectorMapAddRoutePickingActive || sectorMapRouteDeleteActive || sectorMapRouteEditActive) {
+        if (sectorMapAddRoutePickingActive || sectorMapRouteDeleteActive || sectorMapRouteEditActive || sectorMapAddAtcSectorActive || sectorMapAtcSectorEditActive || sectorMapAtcSectorDeleteActive) {
             canvas.style.cursor = 'crosshair';
             return;
         }
@@ -16061,7 +18995,7 @@ function setupCanvasInteractions() {
     canvas.addEventListener('mouseup', function(e) {
         if (e.button === 0) {
             isDragging = false;
-            if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive || sectorMapAddRoutePickingActive || sectorMapRouteDeleteActive || sectorMapRouteEditActive) {
+            if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive || sectorMapAddRoutePickingActive || sectorMapRouteDeleteActive || sectorMapRouteEditActive || sectorMapAddAtcSectorActive || sectorMapAtcSectorEditActive || sectorMapAtcSectorDeleteActive) {
                 canvas.style.cursor = 'crosshair';
             } else {
                 canvas.style.cursor = 'default';
@@ -16071,7 +19005,7 @@ function setupCanvasInteractions() {
     
     canvas.addEventListener('mouseleave', function() {
         isDragging = false;
-        if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive || sectorMapAddRoutePickingActive || sectorMapRouteDeleteActive || sectorMapRouteEditActive) {
+        if (sectorMapWaypointPlacementActive || sectorMapWaypointDeleteActive || sectorMapWaypointEditActive || sectorMapAddRoutePickingActive || sectorMapRouteDeleteActive || sectorMapRouteEditActive || sectorMapAddAtcSectorActive || sectorMapAtcSectorEditActive || sectorMapAtcSectorDeleteActive) {
             canvas.style.cursor = 'crosshair';
         } else {
             canvas.style.cursor = 'default';
@@ -16123,6 +19057,8 @@ function drawCanvas() {
     const effectiveOriginX = originX + panX;
     const effectiveOriginY = originY + panY;
     const sectorLonScale = getSectorMapLonCosScale();
+
+    drawSectorMapSessionBackgroundLayer();
     
     // Draw grid if enabled (every 5 minutes = 0.0833 degrees)
     if (showGrid) {
@@ -16368,6 +19304,12 @@ function drawCanvas() {
         if (!boundary || !boundary.points || boundary.points.length < 2) {
             return; // Skip invalid boundaries
         }
+        if (sectorMapAtcSectorEditActive && sectorMapAtcSectorEditTargetId) {
+            const es = atcSectors.find(x => x && x.id === sectorMapAtcSectorEditTargetId);
+            if (es && es.boundary && boundary.id && es.boundary.id === boundary.id) {
+                return;
+            }
+        }
         
         // Validate all points
         const validPoints = boundary.points.filter(point => 
@@ -16434,6 +19376,93 @@ function drawCanvas() {
             ctx.stroke();
         }
     });
+
+    const atcSegHi = getSectorMapAtcSectorSegmentRedHighlightIdSet();
+    if (atcSegHi && atcSegHi.size) {
+        ctx.save();
+        ctx.strokeStyle = '#c62828';
+        ctx.lineWidth = 2;
+        atcSectors.forEach(sec => {
+            if (!sec || !atcSegHi.has(sec.id) || !sec.boundary || !Array.isArray(sec.boundary.points)) return;
+            const validPoints = sec.boundary.points.filter(point =>
+                point &&
+                typeof point.latitude === 'number' &&
+                typeof point.longitude === 'number' &&
+                isFinite(point.latitude) &&
+                isFinite(point.longitude)
+            );
+            if (validPoints.length < 2) return;
+            ctx.beginPath();
+            let isFirstPoint = true;
+            let hasValidPoints = false;
+            validPoints.forEach(point => {
+                let relLon = point.longitude;
+                let relLat = point.latitude;
+                if (centreWaypoint) {
+                    relLon = point.longitude - centreWaypoint.longitude;
+                    relLat = point.latitude - centreWaypoint.latitude;
+                }
+                const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
+                const y = effectiveOriginY - relLat * zoomLevel;
+                if (isNaN(x) || isNaN(y) || !isFinite(x) || !isFinite(y)) return;
+                if (isFirstPoint) {
+                    ctx.moveTo(x, y);
+                    isFirstPoint = false;
+                    hasValidPoints = true;
+                } else {
+                    ctx.lineTo(x, y);
+                }
+            });
+            if (hasValidPoints && validPoints.length >= 2) {
+                const fp = validPoints[0];
+                let relLon = fp.longitude;
+                let relLat = fp.latitude;
+                if (centreWaypoint) {
+                    relLon = fp.longitude - centreWaypoint.longitude;
+                    relLat = fp.latitude - centreWaypoint.latitude;
+                }
+                const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
+                const y = effectiveOriginY - relLat * zoomLevel;
+                if (isFinite(x) && isFinite(y)) ctx.lineTo(x, y);
+                ctx.stroke();
+            }
+        });
+        ctx.restore();
+    }
+
+    if (sectorMapAddAtcSectorActive || (sectorMapAtcSectorEditActive && sectorMapAtcSectorEditTargetId)) {
+        ctx.save();
+        atcSectors.forEach(s => {
+            if (!s || !s.boundary || !Array.isArray(s.boundary.points)) return;
+            if (sectorMapAtcSectorEditActive && sectorMapAtcSectorEditTargetId && String(s.id) === String(sectorMapAtcSectorEditTargetId)) {
+                return;
+            }
+            s.boundary.points.forEach((p, ptIndex) => {
+                if (!p || typeof p.latitude !== 'number' || typeof p.longitude !== 'number') return;
+                if (!isFinite(p.latitude) || !isFinite(p.longitude)) return;
+                let relLon = p.longitude;
+                let relLat = p.latitude;
+                if (centreWaypoint) {
+                    relLon = p.longitude - centreWaypoint.longitude;
+                    relLat = p.latitude - centreWaypoint.latitude;
+                }
+                const vx = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
+                const vy = effectiveOriginY - relLat * zoomLevel;
+                if (!isFinite(vx) || !isFinite(vy)) return;
+                const key = `${s.id}:${ptIndex}`;
+                const hover = sectorMapAddAtcSectorHoverAtcKey === key || sectorMapAtcSectorEditHoverAtcKey === key ||
+                    sectorMapAtcSectorEditDragAcquireAtcKey === key;
+                ctx.beginPath();
+                ctx.arc(vx, vy, hover ? 6 : 4, 0, Math.PI * 2);
+                ctx.fillStyle = hover ? '#ffb74d' : '#5c6bc0';
+                ctx.strokeStyle = hover ? '#e65100' : '#283593';
+                ctx.lineWidth = hover ? 2 : 1;
+                ctx.fill();
+                ctx.stroke();
+            });
+        });
+        ctx.restore();
+    }
 
     // Draw airports + runways (magenta)
     try {
@@ -16530,6 +19559,11 @@ function drawCanvas() {
         const routeEditDraftPicked = routeEditMap && sectorMapRouteEditDraftIds.includes(waypoint.id);
         const addRouteHover = sectorMapAddRoutePickingActive && sectorMapAddRouteHoverWaypointId && waypoint.id === sectorMapAddRouteHoverWaypointId;
         const addRoutePicked = sectorMapAddRoutePickingActive && sectorMapAddRoutePickedIds.includes(waypoint.id);
+        const addAtcHover = sectorMapAddAtcSectorActive && sectorMapAddAtcSectorHoverWaypointId && waypoint.id === sectorMapAddAtcSectorHoverWaypointId;
+        const atcEditMap = sectorMapAtcSectorEditActive && sectorMapAtcSectorEditTargetId;
+        const atcEditAcquire = atcEditMap && sectorMapAtcSectorEditDragAcquireWaypointId && waypoint.id === sectorMapAtcSectorEditDragAcquireWaypointId;
+        const atcEditDraftHover = atcEditMap && sectorMapAtcSectorEditHoverWaypointId && waypoint.id === sectorMapAtcSectorEditHoverWaypointId;
+        const atcEditDraftWp = atcEditMap && sectorMapAtcSectorEditDraftPoints.some(sel => sel && sel.kind === 'waypoint' && sel.id === waypoint.id);
         
         // Draw triangle in black (highlight CENTER/CENTRE waypoint with thicker border)
         if (deleteHover) {
@@ -16556,6 +19590,18 @@ function drawCanvas() {
             ctx.fillStyle = '#a5d6a7';
             ctx.strokeStyle = '#2e7d32';
             ctx.lineWidth = isCenterWaypointName(waypoint.name) ? 3 : 2;
+        } else if (addAtcHover) {
+            ctx.fillStyle = '#ffcdd2';
+            ctx.strokeStyle = '#c62828';
+            ctx.lineWidth = isCenterWaypointName(waypoint.name) ? 3 : 2;
+        } else if (atcEditAcquire) {
+            ctx.fillStyle = '#ffccbc';
+            ctx.strokeStyle = '#bf360c';
+            ctx.lineWidth = isCenterWaypointName(waypoint.name) ? 3 : 2;
+        } else if (atcEditDraftHover || atcEditDraftWp) {
+            ctx.fillStyle = atcEditDraftHover ? '#ffcdd2' : '#ef9a9a';
+            ctx.strokeStyle = '#c62828';
+            ctx.lineWidth = isCenterWaypointName(waypoint.name) ? 3 : 2;
         } else if (isCenterWaypointName(waypoint.name)) {
             ctx.fillStyle = '#000000'; // Black for CENTER/CENTRE
             ctx.strokeStyle = '#000000';
@@ -16576,13 +19622,129 @@ function drawCanvas() {
         
         // Draw waypoint name in black
         if (waypoint.name) {
-            ctx.fillStyle = deleteHover ? '#b71c1c' : (editHover ? '#e65100' : (routeEditAcquire || routeEditDraftHover || routeEditDraftPicked ? '#1b5e20' : (addRouteHover ? '#1b5e20' : (addRoutePicked ? '#1b5e20' : '#000000'))));
-            ctx.font = (deleteHover || editHover || routeEditAcquire || routeEditDraftHover || routeEditDraftPicked || addRouteHover || addRoutePicked) ? 'bold 12px Arial' : '12px Arial';
+            ctx.fillStyle = deleteHover ? '#b71c1c' : (editHover ? '#e65100' : (routeEditAcquire || routeEditDraftHover || routeEditDraftPicked ? '#1b5e20' : (addRouteHover ? '#1b5e20' : (addRoutePicked ? '#1b5e20' : (addAtcHover || atcEditAcquire || atcEditDraftHover || atcEditDraftWp ? '#b71c1c' : '#000000')))));
+            ctx.font = (deleteHover || editHover || routeEditAcquire || routeEditDraftHover || routeEditDraftPicked || addRouteHover || addRoutePicked || addAtcHover || atcEditAcquire || atcEditDraftHover || atcEditDraftWp) ? 'bold 12px Arial' : '12px Arial';
             ctx.textAlign = 'left';
             ctx.textBaseline = 'top';
             ctx.fillText(waypoint.name, x + 10, y - 10);
         }
     });
+
+    if (sectorMapAddAtcSectorActive && sectorMapAddAtcSectorSelection.length) {
+        const resolvedPts = [];
+        for (let i = 0; i < sectorMapAddAtcSectorSelection.length; i++) {
+            const row = sectorMapAddAtcSectorLatLonNameFromSelection(sectorMapAddAtcSectorSelection[i]);
+            if (!row) continue;
+            let relLon = row.longitude;
+            let relLat = row.latitude;
+            if (centreWaypoint) {
+                relLon = row.longitude - centreWaypoint.longitude;
+                relLat = row.latitude - centreWaypoint.latitude;
+            }
+            const px = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
+            const py = effectiveOriginY - relLat * zoomLevel;
+            if (isFinite(px) && isFinite(py)) resolvedPts.push({ x: px, y: py });
+        }
+        if (resolvedPts.length) {
+            ctx.save();
+            ctx.strokeStyle = '#c62828';
+            ctx.fillStyle = '#e53935';
+            ctx.lineWidth = 2;
+            ctx.lineJoin = 'round';
+            if (resolvedPts.length >= 2) {
+                ctx.beginPath();
+                ctx.moveTo(resolvedPts[0].x, resolvedPts[0].y);
+                for (let j = 1; j < resolvedPts.length; j++) {
+                    ctx.lineTo(resolvedPts[j].x, resolvedPts[j].y);
+                }
+                ctx.stroke();
+            }
+            const first = resolvedPts[0];
+            const closeRing = sectorMapAddAtcSectorSelection.length >= 3;
+            resolvedPts.forEach((p, idx) => {
+                const r = (closeRing && idx === 0) ? 7 : 5;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = '#b71c1c';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                ctx.strokeStyle = '#c62828';
+            });
+            if (closeRing && first) {
+                ctx.strokeStyle = '#ff8a80';
+                ctx.setLineDash([4, 3]);
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.arc(first.x, first.y, 11, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.setLineDash([]);
+            }
+            ctx.restore();
+        }
+    }
+
+    if (sectorMapAtcSectorEditActive && sectorMapAtcSectorEditTargetId && sectorMapAtcSectorEditDraftPoints.length) {
+        const resolvedPts = [];
+        for (let i = 0; i < sectorMapAtcSectorEditDraftPoints.length; i++) {
+            const row = sectorMapAddAtcSectorLatLonNameFromSelection(sectorMapAtcSectorEditDraftPoints[i]);
+            if (!row) continue;
+            let relLon = row.longitude;
+            let relLat = row.latitude;
+            if (centreWaypoint) {
+                relLon = row.longitude - centreWaypoint.longitude;
+                relLat = row.latitude - centreWaypoint.latitude;
+            }
+            const pxx = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
+            const pyy = effectiveOriginY - relLat * zoomLevel;
+            if (isFinite(pxx) && isFinite(pyy)) resolvedPts.push({ x: pxx, y: pyy });
+        }
+        if (resolvedPts.length) {
+            ctx.save();
+            ctx.strokeStyle = '#c62828';
+            ctx.fillStyle = '#e53935';
+            ctx.lineWidth = 2;
+            ctx.lineJoin = 'round';
+            if (resolvedPts.length >= 2) {
+                ctx.beginPath();
+                ctx.moveTo(resolvedPts[0].x, resolvedPts[0].y);
+                for (let j = 1; j < resolvedPts.length; j++) {
+                    ctx.lineTo(resolvedPts[j].x, resolvedPts[j].y);
+                }
+                if (resolvedPts.length >= 3) {
+                    ctx.lineTo(resolvedPts[0].x, resolvedPts[0].y);
+                }
+                ctx.stroke();
+            }
+            resolvedPts.forEach(p => {
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = '#b71c1c';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                ctx.strokeStyle = '#c62828';
+            });
+            ctx.restore();
+        }
+    }
+
+    if (sectorMapAtcSectorEditDragType && sectorMapAtcSectorEditDragAnchorX != null && sectorMapAtcSectorEditDragAnchorY != null &&
+        sectorMapAtcSectorEditDragCursorX != null && sectorMapAtcSectorEditDragCursorY != null &&
+        isFinite(sectorMapAtcSectorEditDragAnchorX) && isFinite(sectorMapAtcSectorEditDragAnchorY) &&
+        isFinite(sectorMapAtcSectorEditDragCursorX) && isFinite(sectorMapAtcSectorEditDragCursorY)) {
+        ctx.save();
+        ctx.strokeStyle = '#2e7d32';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.globalAlpha = 0.92;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(sectorMapAtcSectorEditDragAnchorX, sectorMapAtcSectorEditDragAnchorY);
+        ctx.lineTo(sectorMapAtcSectorEditDragCursorX, sectorMapAtcSectorEditDragCursorY);
+        ctx.stroke();
+        ctx.restore();
+    }
 
     if (sectorMapRouteEditDragType && sectorMapRouteEditDragAnchorX != null && sectorMapRouteEditDragAnchorY != null &&
         sectorMapRouteEditDragCursorX != null && sectorMapRouteEditDragCursorY != null &&
@@ -16857,6 +20019,192 @@ function findSectorMapRouteIdsNearCanvasSegment(canvasX, canvasY, thresholdPx) {
     return out;
 }
 
+function findSectorMapAtcSectorIdsNearCanvasSegment(canvasX, canvasY, thresholdPx) {
+    const out = [];
+    const thrSq = thresholdPx * thresholdPx;
+    if (!canvas || !isFinite(canvasX) || !isFinite(canvasY)) return out;
+    updateCentreWaypoint();
+    const { ox: effectiveOriginX, oy: effectiveOriginY } = getSectorCanvasEffectiveOriginPx();
+    if (!isFinite(zoomLevel) || zoomLevel <= 0) return out;
+    const sectorLonScale = getSectorMapLonCosScale();
+
+    atcSectors.forEach(sec => {
+        if (!sec || !sec.id || !sec.boundary || !Array.isArray(sec.boundary.points)) return;
+        const raw = sec.boundary.points.filter(p =>
+            p && typeof p.latitude === 'number' && typeof p.longitude === 'number' &&
+            isFinite(p.latitude) && isFinite(p.longitude)
+        );
+        if (raw.length < 2) return;
+        const pts = raw.map(p => {
+            let relLon = p.longitude;
+            let relLat = p.latitude;
+            if (centreWaypoint && isFinite(centreWaypoint.latitude) && isFinite(centreWaypoint.longitude)) {
+                relLon = p.longitude - centreWaypoint.longitude;
+                relLat = p.latitude - centreWaypoint.latitude;
+            }
+            const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
+            const y = effectiveOriginY - relLat * zoomLevel;
+            return { x, y };
+        }).filter(p => isFinite(p.x) && isFinite(p.y));
+        if (pts.length < 2) return;
+        const n = pts.length;
+        for (let i = 0; i < n - 1; i++) {
+            if (distanceSquaredPointToSegment(canvasX, canvasY, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y) <= thrSq) {
+                out.push(sec.id);
+                return;
+            }
+        }
+        if (n >= 3) {
+            if (distanceSquaredPointToSegment(canvasX, canvasY, pts[n - 1].x, pts[n - 1].y, pts[0].x, pts[0].y) <= thrSq) {
+                out.push(sec.id);
+            }
+        }
+    });
+    return out;
+}
+
+function sectorMapAtcEditPickHitForAcquire(canvasX, canvasY) {
+    const wp = findSectorWaypointAtCanvasPixel(canvasX, canvasY);
+    if (wp) return { hit: 'waypoint', waypoint: wp };
+    const vtx = findAtcSectorBoundaryVertexAtCanvasPixel(canvasX, canvasY, 14);
+    if (vtx) return { hit: 'atcVertex', atcId: vtx.atcId, ptIndex: vtx.ptIndex, point: vtx.point };
+    return { hit: 'canvas' };
+}
+
+function sectorMapAtcEditLatLonForDraftIndex(index) {
+    const sel = sectorMapAtcSectorEditDraftPoints[index];
+    return sel ? sectorMapAddAtcSectorLatLonNameFromSelection(sel) : null;
+}
+
+function sectorMapAtcEditCanvasXYForDraftIndex(index) {
+    const row = sectorMapAtcEditLatLonForDraftIndex(index);
+    if (!row) return null;
+    updateCentreWaypoint();
+    const { ox: effectiveOriginX, oy: effectiveOriginY } = getSectorCanvasEffectiveOriginPx();
+    if (!isFinite(zoomLevel) || zoomLevel <= 0) return null;
+    const sectorLonScale = getSectorMapLonCosScale();
+    let relLon = row.longitude;
+    let relLat = row.latitude;
+    if (centreWaypoint && isFinite(centreWaypoint.latitude) && isFinite(centreWaypoint.longitude)) {
+        relLon = row.longitude - centreWaypoint.longitude;
+        relLat = row.latitude - centreWaypoint.latitude;
+    }
+    const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
+    const y = effectiveOriginY - relLat * zoomLevel;
+    if (!isFinite(x) || !isFinite(y)) return null;
+    return { x, y };
+}
+
+function findAtcEditDraftVertexIndexAtCanvasPixel(canvasX, canvasY, thresholdPx) {
+    if (!sectorMapAtcSectorEditDraftPoints.length) return -1;
+    const thrSq = thresholdPx * thresholdPx;
+    let best = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < sectorMapAtcSectorEditDraftPoints.length; i++) {
+        const xy = sectorMapAtcEditCanvasXYForDraftIndex(i);
+        if (!xy) continue;
+        const d = (canvasX - xy.x) ** 2 + (canvasY - xy.y) ** 2;
+        if (d < bestD) {
+            bestD = d;
+            best = i;
+        }
+    }
+    if (best < 0 || bestD > thrSq) return -1;
+    return best;
+}
+
+function findAtcEditDraftSegmentIndexNearCanvasPixel(canvasX, canvasY, thresholdPx) {
+    const draft = sectorMapAtcSectorEditDraftPoints;
+    const n = draft.length;
+    if (n < 2 || !isFinite(canvasX) || !isFinite(canvasY)) return -1;
+    const vThr = 9;
+    const vThrSq = vThr * vThr;
+    const thrSq = thresholdPx * thresholdPx;
+    let bestI = -1;
+    let bestD = Infinity;
+
+    const distToVtx = (i) => {
+        const xy = sectorMapAtcEditCanvasXYForDraftIndex(i);
+        if (!xy) return Infinity;
+        return (canvasX - xy.x) ** 2 + (canvasY - xy.y) ** 2;
+    };
+
+    const trySeg = (i, j) => {
+        const p0 = sectorMapAtcEditCanvasXYForDraftIndex(i);
+        const p1 = sectorMapAtcEditCanvasXYForDraftIndex(j);
+        if (!p0 || !p1) return;
+        if (distToVtx(i) <= vThrSq || distToVtx(j) <= vThrSq) return;
+        const d = distanceSquaredPointToSegment(canvasX, canvasY, p0.x, p0.y, p1.x, p1.y);
+        if (d < bestD) {
+            bestD = d;
+            bestI = i;
+        }
+    };
+
+    for (let i = 0; i < n - 1; i++) trySeg(i, i + 1);
+    if (n >= 3) trySeg(n - 1, 0);
+
+    if (bestI < 0 || bestD > thrSq) return -1;
+    return bestI;
+}
+
+function sectorMapAtcSectorEditPickHoverSegmentIdsEqual(nextIds) {
+    const a = sectorMapAtcSectorEditPickHoverSegmentIds;
+    if (a.length !== nextIds.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== nextIds[i]) return false;
+    }
+    return true;
+}
+
+function getSectorMapAtcSectorEditPickHighlightIdSet() {
+    if (!sectorMapAtcSectorEditActive || sectorMapAtcSectorEditTargetId) return null;
+    const set = new Set();
+    if (sectorMapAtcSectorEditPickBoxHoverId) {
+        set.add(sectorMapAtcSectorEditPickBoxHoverId);
+        return set;
+    }
+    if (sectorMapAtcSectorEditPickDisambigVisible && sectorMapAtcSectorEditPickDisambigIds.length) {
+        sectorMapAtcSectorEditPickDisambigIds.forEach(id => set.add(id));
+        return set;
+    }
+    sectorMapAtcSectorEditPickHoverSegmentIds.forEach(id => set.add(id));
+    return set;
+}
+
+/** Red stroke for ATC boundaries: edit pick phase, or delete-ATC-sector hover/disambig. */
+function getSectorMapAtcSectorSegmentRedHighlightIdSet() {
+    const e = getSectorMapAtcSectorEditPickHighlightIdSet();
+    if (e && e.size) return e;
+    const d = getSectorMapAtcSectorDeleteHighlightIdSet();
+    if (d && d.size) return d;
+    return null;
+}
+
+function sectorMapAtcSectorDeleteHoverSegmentIdsEqual(nextIds) {
+    const a = sectorMapAtcSectorDeleteHoverSegmentIds;
+    if (a.length !== nextIds.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== nextIds[i]) return false;
+    }
+    return true;
+}
+
+function getSectorMapAtcSectorDeleteHighlightIdSet() {
+    if (!sectorMapAtcSectorDeleteActive) return null;
+    const set = new Set();
+    if (sectorMapAtcSectorDeleteBoxHoverId) {
+        set.add(sectorMapAtcSectorDeleteBoxHoverId);
+        return set;
+    }
+    if (sectorMapAtcSectorDeleteDisambigVisible && sectorMapAtcSectorDeleteDisambigIds.length) {
+        sectorMapAtcSectorDeleteDisambigIds.forEach(id => set.add(id));
+        return set;
+    }
+    sectorMapAtcSectorDeleteHoverSegmentIds.forEach(id => set.add(id));
+    return set;
+}
+
 function getSectorMapRouteDeleteHighlightIdSet() {
     if (!sectorMapRouteDeleteActive) return null;
     const set = new Set();
@@ -16962,6 +20310,886 @@ function canvasPixelToSectorLatLon(canvasX, canvasY) {
     return { latitude: relLat, longitude: relLon };
 }
 
+/** Map geographic coordinates to Edit Airspace canvas pixels (inverse of canvasPixelToSectorLatLon). */
+function sectorLatLonToCanvasPixel(latitude, longitude) {
+    if (!canvas || typeof latitude !== 'number' || typeof longitude !== 'number' ||
+        !isFinite(latitude) || !isFinite(longitude)) return null;
+    updateCentreWaypoint();
+    const { ox: effectiveOriginX, oy: effectiveOriginY } = getSectorCanvasEffectiveOriginPx();
+    if (!isFinite(zoomLevel) || zoomLevel <= 0) return null;
+    const sectorLonScale = getSectorMapLonCosScale();
+    let relLon = longitude;
+    let relLat = latitude;
+    if (centreWaypoint && typeof centreWaypoint.latitude === 'number' && typeof centreWaypoint.longitude === 'number' &&
+        isFinite(centreWaypoint.latitude) && isFinite(centreWaypoint.longitude)) {
+        relLon = longitude - centreWaypoint.longitude;
+        relLat = latitude - centreWaypoint.latitude;
+    }
+    const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
+    const y = effectiveOriginY - relLat * zoomLevel;
+    if (!isFinite(x) || !isFinite(y)) return null;
+    return { x, y };
+}
+
+/**
+ * Session-only calibrated rasters for Edit Airspace map (not persisted). Drawn in order (first = bottom).
+ * @type {Array<{ blobUrl: string, image: HTMLImageElement, ix1: number, iy1: number, lat1: number, lon1: number, ix2: number, iy2: number, lat2: number, lon2: number, naturalWidth: number, naturalHeight: number, pictureName?: string }>}
+ */
+let sectorMapSessionBackgroundLayers = [];
+/** Index pending confirmation in {@link sectorMapBackgroundConfirmDeleteOneModal}. */
+let pendingDeleteBackgroundIndex = null;
+/**0–1 multiplier applied to all background layers when drawing. */
+let sectorMapBackgroundsOpacity = 1;
+let sectorMapBackgroundWizardObjectUrl = null;
+/** When editing an existing layer, index in {@link sectorMapSessionBackgroundLayers}; null when adding. */
+let sectorMapBackgroundWizardEditIndex = null;
+/** Blob URL of the layer being edited; do not revoke on cancel if the user did not replace the file. */
+let sectorMapBackgroundWizardEditOriginalBlobUrl = null;
+/** Original filename from the file input, or carried from the layer when editing. */
+let sectorMapBackgroundWizardChosenFileName = null;
+/** @type {'idle'|'pick1'|'coords1'|'pick2'|'coords2'} */
+let sectorMapBackgroundWizardStep = 'idle';
+let sectorMapBackgroundIx1 = 0;
+let sectorMapBackgroundIy1 = 0;
+let sectorMapBackgroundIx2 = 0;
+let sectorMapBackgroundIy2 = 0;
+
+/** Add Background preview: pan/zoom in modal (not persisted). */
+let sectorMapBgPanX = 0;
+let sectorMapBgPanY = 0;
+let sectorMapBgZoom = 1;
+let sectorMapBgMiddlePanning = false;
+let sectorMapBgPanStartX = 0;
+let sectorMapBgPanStartY = 0;
+let sectorMapBgPanGrabX = 0;
+let sectorMapBgPanGrabY = 0;
+let sectorMapBgMiddleDragMoved = false;
+/** @type {{ el: HTMLElement, pointerId: number } | null} */
+let sectorMapBgCalibMarkerDrag = null;
+
+function sectorMapBackgroundCalibHostCenter() {
+    const host = document.getElementById('sectorMapBackgroundImgHost');
+    if (!host) return null;
+    const HW = host.clientWidth;
+    const HH = host.clientHeight;
+    if (HW <= 0 || HH <= 0) return null;
+    return { cx: HW / 2, cy: HH / 2 };
+}
+
+function sectorMapBackgroundApplyPreviewPanZoom() {
+    const el = document.getElementById('sectorMapBackgroundPanZoom');
+    if (!el) return;
+    el.style.transform = `translate(${sectorMapBgPanX}px, ${sectorMapBgPanY}px) scale(${sectorMapBgZoom})`;
+}
+
+function sectorMapBackgroundResetPreviewPanZoom() {
+    sectorMapBgPanX = 0;
+    sectorMapBgPanY = 0;
+    sectorMapBgZoom = 1;
+    sectorMapBgMiddlePanning = false;
+    sectorMapBgMiddleDragMoved = false;
+    sectorMapBgCalibMarkerDrag = null;
+    sectorMapBackgroundApplyPreviewPanZoom();
+}
+
+function sectorMapBackgroundRefreshCalibMarkers() {
+    const host = document.getElementById('sectorMapBackgroundImgHost');
+    const m1 = document.getElementById('sectorMapBgMarker1');
+    const m2 = document.getElementById('sectorMapBgMarker2');
+    if (!host) return;
+    if (m1 && m1.style.display !== 'none') {
+        positionSectorMapBackgroundMarker(host, sectorMapBackgroundIx1, sectorMapBackgroundIy1, m1);
+    }
+    if (m2 && m2.style.display !== 'none') {
+        positionSectorMapBackgroundMarker(host, sectorMapBackgroundIx2, sectorMapBackgroundIy2, m2);
+    }
+}
+
+function sectorMapBackgroundOnCalibWheel(e) {
+    if (!sectorMapBackgroundWizardObjectUrl) return;
+    const host = document.getElementById('sectorMapBackgroundImgHost');
+    const img = document.getElementById('sectorMapBackgroundCalibImg');
+    if (!host || !img || !img.naturalWidth || !host.contains(e.target)) return;
+    const ctr = sectorMapBackgroundCalibHostCenter();
+    if (!ctr) return;
+    e.preventDefault();
+    const rect = host.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const oldZ = sectorMapBgZoom;
+    const step = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    const newZ = Math.max(1, Math.min(10, oldZ * step));
+    if (Math.abs(newZ - oldZ) < 1e-6) return;
+    const hx = (sx - sectorMapBgPanX - ctr.cx) / oldZ + ctr.cx;
+    const hy = (sy - sectorMapBgPanY - ctr.cy) / oldZ + ctr.cy;
+    sectorMapBgZoom = newZ;
+    sectorMapBgPanX = sx - (hx - ctr.cx) * newZ - ctr.cx;
+    sectorMapBgPanY = sy - (hy - ctr.cy) * newZ - ctr.cy;
+    sectorMapBackgroundApplyPreviewPanZoom();
+    sectorMapBackgroundRefreshCalibMarkers();
+}
+
+function sectorMapBackgroundOnCalibMouseMove(e) {
+    if (!sectorMapBgMiddlePanning) return;
+    const dx = e.clientX - sectorMapBgPanStartX;
+    const dy = e.clientY - sectorMapBgPanStartY;
+    if (Math.hypot(dx, dy) > 2) sectorMapBgMiddleDragMoved = true;
+    sectorMapBgPanX = sectorMapBgPanGrabX + dx;
+    sectorMapBgPanY = sectorMapBgPanGrabY + dy;
+    sectorMapBackgroundApplyPreviewPanZoom();
+    sectorMapBackgroundRefreshCalibMarkers();
+}
+
+function sectorMapBackgroundOnCalibMouseUp(e) {
+    if (!sectorMapBgMiddlePanning) return;
+    if (e.button !== 1) return;
+    sectorMapBgMiddlePanning = false;
+    sectorMapBgMiddleDragMoved = false;
+}
+
+function sectorMapBackgroundOnCalibHostClick(ev) {
+    if (!sectorMapBackgroundWizardObjectUrl) return;
+    if (ev.button != null && ev.button > 0) return;
+    if (ev.target.closest('.sector-map-bg-calib-marker')) return;
+    const pt = sectorMapBackgroundEventToNaturalImageXY(ev.clientX, ev.clientY);
+    if (!pt) return;
+    const host = document.getElementById('sectorMapBackgroundImgHost');
+    const m1 = document.getElementById('sectorMapBgMarker1');
+    const m2 = document.getElementById('sectorMapBgMarker2');
+    if (sectorMapBackgroundWizardStep === 'pick1') {
+        sectorMapBackgroundIx1 = pt.ix;
+        sectorMapBackgroundIy1 = pt.iy;
+        if (m1 && host) positionSectorMapBackgroundMarker(host, pt.ix, pt.iy, m1);
+        sectorMapBackgroundWizardStep = 'coords1';
+        const b1 = document.getElementById('sectorMapBackgroundCoordBlock1');
+        if (b1) b1.style.display = 'block';
+        const hint = document.getElementById('sectorMapBackgroundCalibHint');
+        if (hint) hint.textContent = 'Enter point 1: latitude DDMMSS+N/S, longitude DDDMMSS+E/W (no spaces). Then pick point 2 on the image.';
+    } else if (sectorMapBackgroundWizardStep === 'pick2') {
+        sectorMapBackgroundIx2 = pt.ix;
+        sectorMapBackgroundIy2 = pt.iy;
+        if (m2 && host) positionSectorMapBackgroundMarker(host, pt.ix, pt.iy, m2);
+        sectorMapBackgroundWizardStep = 'coords2';
+        const b2 = document.getElementById('sectorMapBackgroundCoordBlock2');
+        if (b2) b2.style.display = 'block';
+        const hint = document.getElementById('sectorMapBackgroundCalibHint');
+        if (hint) hint.textContent = 'Enter point 2 the same way. Then click ADD to map.';
+        sectorMapBackgroundWizardRefreshAddEnabled();
+    }
+}
+
+function sectorMapBackgroundOnCalibMarkerPointerDown(e) {
+    if (e.button !== 0) return;
+    if (!sectorMapBackgroundWizardObjectUrl) return;
+    const t = e.currentTarget;
+    if (t.style.display === 'none') return;
+    e.stopPropagation();
+    try { t.setPointerCapture(e.pointerId); } catch (err) {}
+    t.classList.add('sector-map-bg-calib-marker-dragging');
+    sectorMapBgCalibMarkerDrag = { el: t, pointerId: e.pointerId };
+}
+
+function sectorMapBackgroundOnCalibMarkerPointerMove(e) {
+    const d = sectorMapBgCalibMarkerDrag;
+    if (!d || !d.el) return;
+    if (e.pointerId !== d.pointerId) return;
+    const pt = sectorMapBackgroundEventToNaturalImageXYClamped(e.clientX, e.clientY);
+    if (!pt) return;
+    const img = document.getElementById('sectorMapBackgroundCalibImg');
+    const host = document.getElementById('sectorMapBackgroundImgHost');
+    if (!img || !host) return;
+    const ix = pt.ix;
+    const iy = pt.iy;
+    if (d.el.id === 'sectorMapBgMarker1') {
+        sectorMapBackgroundIx1 = ix;
+        sectorMapBackgroundIy1 = iy;
+        positionSectorMapBackgroundMarker(host, ix, iy, d.el);
+    } else if (d.el.id === 'sectorMapBgMarker2') {
+        sectorMapBackgroundIx2 = ix;
+        sectorMapBackgroundIy2 = iy;
+        positionSectorMapBackgroundMarker(host, ix, iy, d.el);
+    }
+    sectorMapBackgroundWizardOnCoordInput();
+}
+
+function sectorMapBackgroundOnCalibMarkerPointerUp(e) {
+    const d = sectorMapBgCalibMarkerDrag;
+    if (!d || !d.el) return;
+    if (e.pointerId !== d.pointerId) return;
+    try { d.el.releasePointerCapture(e.pointerId); } catch (err2) {}
+    d.el.classList.remove('sector-map-bg-calib-marker-dragging');
+    sectorMapBgCalibMarkerDrag = null;
+}
+
+function sectorMapBackgroundBindCalibMarkerDragTargets() {
+    ['sectorMapBgMarker1', 'sectorMapBgMarker2'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el || el.dataset.sectorMapBgDragBound === '1') return;
+        el.dataset.sectorMapBgDragBound = '1';
+        el.addEventListener('pointerdown', sectorMapBackgroundOnCalibMarkerPointerDown);
+        el.addEventListener('click', function(ev) {
+            ev.stopPropagation();
+        });
+    });
+}
+
+function ensureSectorMapBackgroundPanZoomListeners() {
+    const host = document.getElementById('sectorMapBackgroundImgHost');
+    if (!host || host.dataset.sectorMapBgPanZoomBound === '1') return;
+    host.dataset.sectorMapBgPanZoomBound = '1';
+    host.addEventListener('wheel', sectorMapBackgroundOnCalibWheel, { passive: false });
+    host.addEventListener('click', sectorMapBackgroundOnCalibHostClick);
+    host.addEventListener('mousedown', function(e) {
+        if (e.button !== 1) return;
+        if (!sectorMapBackgroundWizardObjectUrl) return;
+        e.preventDefault();
+        sectorMapBgMiddlePanning = true;
+        sectorMapBgPanStartX = e.clientX;
+        sectorMapBgPanStartY = e.clientY;
+        sectorMapBgPanGrabX = sectorMapBgPanX;
+        sectorMapBgPanGrabY = sectorMapBgPanY;
+        sectorMapBgMiddleDragMoved = false;
+    });
+    document.addEventListener('mousemove', sectorMapBackgroundOnCalibMouseMove);
+    document.addEventListener('mouseup', sectorMapBackgroundOnCalibMouseUp);
+    document.addEventListener('pointermove', sectorMapBackgroundOnCalibMarkerPointerMove);
+    document.addEventListener('pointerup', sectorMapBackgroundOnCalibMarkerPointerUp);
+    document.addEventListener('pointercancel', sectorMapBackgroundOnCalibMarkerPointerUp);
+    sectorMapBackgroundBindCalibMarkerDragTargets();
+}
+
+function sectorMapBackgroundRemoveLayerAt(index) {
+    if (index < 0 || index >= sectorMapSessionBackgroundLayers.length) return;
+    const layer = sectorMapSessionBackgroundLayers[index];
+    if (layer && layer.blobUrl) {
+        try { URL.revokeObjectURL(layer.blobUrl); } catch (e) {}
+    }
+    sectorMapSessionBackgroundLayers.splice(index, 1);
+    try { drawCanvas(); } catch (e) {}
+}
+
+function clearSectorMapSessionBackground() {
+    sectorMapSessionBackgroundLayers.forEach(layer => {
+        if (layer && layer.blobUrl) {
+            try { URL.revokeObjectURL(layer.blobUrl); } catch (e) {}
+        }
+    });
+    sectorMapSessionBackgroundLayers = [];
+    sectorMapBackgroundsOpacity = 1;
+    const opS = document.getElementById('sectorMapBackgroundsOpacitySlider');
+    const opL = document.getElementById('sectorMapBackgroundsOpacityValue');
+    if (opS) opS.value = '100';
+    if (opL) opL.textContent = '100%';
+    try { drawCanvas(); } catch (e) {}
+}
+
+function drawSectorMapSessionBackgroundLayer() {
+    if (!ctx || !canvas || !sectorMapSessionBackgroundLayers.length) return;
+    const alpha = Math.max(0, Math.min(1, sectorMapBackgroundsOpacity));
+    if (alpha <= 0) return;
+    for (let i = 0; i < sectorMapSessionBackgroundLayers.length; i++) {
+        const bg = sectorMapSessionBackgroundLayers[i];
+        if (!bg || !bg.image) continue;
+        const im = bg.image;
+        if (!im.complete || !im.naturalWidth || !im.naturalHeight) continue;
+        const c1 = sectorLatLonToCanvasPixel(bg.lat1, bg.lon1);
+        const c2 = sectorLatLonToCanvasPixel(bg.lat2, bg.lon2);
+        if (!c1 || !c2) continue;
+        const vix = bg.ix2 - bg.ix1;
+        const viy = bg.iy2 - bg.iy1;
+        const vcx = c2.x - c1.x;
+        const vcy = c2.y - c1.y;
+        const lenI = Math.hypot(vix, viy);
+        const lenC = Math.hypot(vcx, vcy);
+        if (lenI < 1e-6 || lenC < 1e-6) continue;
+        const s = lenC / lenI;
+        const angI = Math.atan2(viy, vix);
+        const angC = Math.atan2(vcy, vcx);
+        const theta = angC - angI;
+        const cos = Math.cos(theta);
+        const sin = Math.sin(theta);
+        const a = s * cos;
+        const b = s * sin;
+        const c = -s * sin;
+        const d = s * cos;
+        const tx = c1.x - (a * bg.ix1 + c * bg.iy1);
+        const ty = c1.y - (b * bg.ix1 + d * bg.iy1);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        try {
+            ctx.setTransform(a, b, c, d, tx, ty);
+            ctx.drawImage(im, 0, 0, bg.naturalWidth, bg.naturalHeight);
+        } catch (e) {
+            /* ignore draw errors (e.g. tainted) */
+        }
+        ctx.restore();
+    }
+}
+
+function sectorMapBackgroundGeoPairValid(lat, lon) {
+    return isFinite(lat) && isFinite(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+}
+
+/**
+ * Waypoints for the airspace being edited: live `waypoints` (Edit Airspace), else exercise sector, else saved sector.
+ */
+function sectorMapBackgroundGetWaypointsForLookup() {
+    if (Array.isArray(waypoints) && waypoints.length) return waypoints;
+    const wEx = currentEditingSector?.waypoints;
+    if (Array.isArray(wEx) && wEx.length) return wEx;
+    const sid = currentSectorId || currentEditingSectorId || currentEditingSector?.id;
+    if (sid) {
+        const sec = getSectors().find(s => s && s.id === sid);
+        if (sec && Array.isArray(sec.waypoints) && sec.waypoints.length) return sec.waypoints;
+    }
+    return [];
+}
+
+/** Case-insensitive match on waypoint `name` in the current airspace. */
+function sectorMapBackgroundFindWaypointByName(raw) {
+    const q = (raw || '').trim();
+    if (!q) return null;
+    const qu = q.toUpperCase();
+    const wpts = sectorMapBackgroundGetWaypointsForLookup();
+    for (let i = 0; i < wpts.length; i++) {
+        const w = wpts[i];
+        if (!w || !isFinite(w.latitude) || !isFinite(w.longitude)) continue;
+        const nm = (w.name || '').trim();
+        if (!nm) continue;
+        if (nm.toUpperCase() === qu) return w;
+    }
+    return null;
+}
+
+/**
+ * @param {1|2} pointIndex
+ * @param {'silent'|'user'} feedback — `user`: alert if empty / not found
+ * @returns {boolean} true if coordinates were filled
+ */
+function sectorMapBackgroundApplyExistingWaypoint(pointIndex, feedback) {
+    const silent = feedback !== 'user';
+    const suf = pointIndex === 1 ? '1' : '2';
+    const wpIn = document.getElementById('sectorMapBgExistingWp' + suf);
+    const latIn = document.getElementById('sectorMapBgLat' + suf);
+    const lonIn = document.getElementById('sectorMapBgLon' + suf);
+    if (!wpIn || !latIn || !lonIn) return false;
+    const raw = (wpIn.value || '').trim();
+    if (!raw) {
+        if (!silent) alert('Enter a waypoint name.');
+        return false;
+    }
+    const w = sectorMapBackgroundFindWaypointByName(raw);
+    if (!w) {
+        if (!silent) alert('Waypoint doesn\'t exist.');
+        return false;
+    }
+    latIn.value = formatDMS(decimalToDMS(w.latitude, true), true);
+    lonIn.value = formatDMS(decimalToDMS(w.longitude, false), false);
+    if (w.name) wpIn.value = w.name;
+    sectorMapBackgroundWizardOnCoordInput();
+    return true;
+}
+
+function sectorMapBackgroundResolveExistingWaypointFields() {
+    sectorMapBackgroundApplyExistingWaypoint(1, 'silent');
+    sectorMapBackgroundApplyExistingWaypoint(2, 'silent');
+}
+
+/** Map client pixel to natural image coordinates using preview pan/zoom state. */
+/** Map viewport coordinates to natural image pixels using the rendered (transformed) bitmap bounds. */
+function sectorMapBackgroundEventToNaturalImageXY(clientX, clientY) {
+    const img = document.getElementById('sectorMapBackgroundCalibImg');
+    if (!img || !img.naturalWidth) return null;
+    const ir = img.getBoundingClientRect();
+    if (ir.width <= 0 || ir.height <= 0) return null;
+    const ix = (clientX - ir.left) * img.naturalWidth / ir.width;
+    const iy = (clientY - ir.top) * img.naturalHeight / ir.height;
+    if (!isFinite(ix) || !isFinite(iy)) return null;
+    if (ix < 0 || iy < 0 || ix > img.naturalWidth || iy > img.naturalHeight) return null;
+    return { ix, iy };
+}
+
+/** Same as {@link sectorMapBackgroundEventToNaturalImageXY} but clamps to the image edge (for marker drag). */
+function sectorMapBackgroundEventToNaturalImageXYClamped(clientX, clientY) {
+    const img = document.getElementById('sectorMapBackgroundCalibImg');
+    if (!img || !img.naturalWidth) return null;
+    const ir = img.getBoundingClientRect();
+    if (ir.width <= 0 || ir.height <= 0) return null;
+    const px = Math.max(ir.left, Math.min(ir.right, clientX));
+    const py = Math.max(ir.top, Math.min(ir.bottom, clientY));
+    const ix = (px - ir.left) * img.naturalWidth / ir.width;
+    const iy = (py - ir.top) * img.naturalHeight / ir.height;
+    if (!isFinite(ix) || !isFinite(iy)) return null;
+    return {
+        ix: Math.max(0, Math.min(img.naturalWidth, ix)),
+        iy: Math.max(0, Math.min(img.naturalHeight, iy))
+    };
+}
+
+function positionSectorMapBackgroundMarker(hostEl, ix, iy, markerEl) {
+    const host = hostEl;
+    const img = document.getElementById('sectorMapBackgroundCalibImg');
+    if (!host || !img || !markerEl || !img.naturalWidth) return;
+    const hr = host.getBoundingClientRect();
+    const ir = img.getBoundingClientRect();
+    if (ir.width <= 0 || ir.height <= 0) return;
+    const fx = ix / img.naturalWidth;
+    const fy = iy / img.naturalHeight;
+    const clientX = ir.left + fx * ir.width;
+    const clientY = ir.top + fy * ir.height;
+    markerEl.style.left = `${clientX - hr.left}px`;
+    markerEl.style.top = `${clientY - hr.top}px`;
+    markerEl.style.display = 'block';
+}
+
+function resetSectorMapBackgroundWizard(opts) {
+    const revoke = opts && opts.revokePendingUrl;
+    if (revoke && sectorMapBackgroundWizardObjectUrl) {
+        const orig = sectorMapBackgroundWizardEditOriginalBlobUrl;
+        const cur = sectorMapBackgroundWizardObjectUrl;
+        if (!orig || cur !== orig) {
+            try { URL.revokeObjectURL(cur); } catch (e) {}
+        }
+    }
+    if (revoke) sectorMapBackgroundWizardObjectUrl = null;
+    sectorMapBackgroundWizardEditIndex = null;
+    sectorMapBackgroundWizardEditOriginalBlobUrl = null;
+    sectorMapBackgroundWizardChosenFileName = null;
+    sectorMapBackgroundWizardStep = 'idle';
+    const fi = document.getElementById('sectorMapBackgroundFileInput');
+    if (fi) fi.value = '';
+    const panel = document.getElementById('sectorMapBackgroundCalibPanel');
+    if (panel) panel.style.display = 'none';
+    const hint = document.getElementById('sectorMapBackgroundCalibHint');
+    if (hint) hint.textContent = '';
+    const img = document.getElementById('sectorMapBackgroundCalibImg');
+    if (img) img.removeAttribute('src');
+    const m1 = document.getElementById('sectorMapBgMarker1');
+    const m2 = document.getElementById('sectorMapBgMarker2');
+    if (m1) m1.style.display = 'none';
+    if (m2) m2.style.display = 'none';
+    ['sectorMapBackgroundCoordBlock1', 'sectorMapBackgroundCoordBlock2'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+    });
+    ['sectorMapBgLat1', 'sectorMapBgLon1', 'sectorMapBgLat2', 'sectorMapBgLon2', 'sectorMapBgExistingWp1', 'sectorMapBgExistingWp2'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+    const addBtn = document.getElementById('sectorMapBackgroundAddToMapBtn');
+    if (addBtn) addBtn.disabled = true;
+    sectorMapBackgroundResetPreviewPanZoom();
+}
+
+function sectorMapBackgroundWizardRefreshAddEnabled() {
+    const addBtn = document.getElementById('sectorMapBackgroundAddToMapBtn');
+    if (!addBtn) return;
+    const lat1 = parseLatitudeDMSegment(document.getElementById('sectorMapBgLat1')?.value);
+    const lon1 = parseLongitudeDMSegment(document.getElementById('sectorMapBgLon1')?.value);
+    const lat2 = parseLatitudeDMSegment(document.getElementById('sectorMapBgLat2')?.value);
+    const lon2 = parseLongitudeDMSegment(document.getElementById('sectorMapBgLon2')?.value);
+    const g1 = lat1 != null && lon1 != null && sectorMapBackgroundGeoPairValid(lat1, lon1);
+    const g2 = lat2 != null && lon2 != null && sectorMapBackgroundGeoPairValid(lat2, lon2);
+    const imgSep = Math.hypot(sectorMapBackgroundIx2 - sectorMapBackgroundIx1, sectorMapBackgroundIy2 - sectorMapBackgroundIy1);
+    const geoSep = g1 && g2 ? Math.hypot(lat2 - lat1, lon2 - lon1) : 0;
+    const ok = sectorMapBackgroundWizardStep === 'coords2' && g1 && g2 && imgSep > 2 && geoSep > 1e-8;
+    addBtn.disabled = !ok;
+}
+
+function sectorMapBackgroundWizardOnCoordInput() {
+    const lat1 = parseLatitudeDMSegment(document.getElementById('sectorMapBgLat1')?.value);
+    const lon1 = parseLongitudeDMSegment(document.getElementById('sectorMapBgLon1')?.value);
+    const lat2 = parseLatitudeDMSegment(document.getElementById('sectorMapBgLat2')?.value);
+    const lon2 = parseLongitudeDMSegment(document.getElementById('sectorMapBgLon2')?.value);
+    const hint = document.getElementById('sectorMapBackgroundCalibHint');
+    if (sectorMapBackgroundWizardStep === 'coords1') {
+        if (lat1 != null && lon1 != null && sectorMapBackgroundGeoPairValid(lat1, lon1)) {
+            sectorMapBackgroundWizardStep = 'pick2';
+            if (hint) hint.textContent = 'Step 2: Click the second reference point on the image, then enter its latitude and longitude.';
+        }
+    } else if (sectorMapBackgroundWizardStep === 'coords2') {
+        if (lat1 != null && lon1 != null && lat2 != null && lon2 != null &&
+            sectorMapBackgroundGeoPairValid(lat1, lon1) && sectorMapBackgroundGeoPairValid(lat2, lon2)) {
+            const geoSep = Math.hypot(lat2 - lat1, lon2 - lon1);
+            const imgSep = Math.hypot(sectorMapBackgroundIx2 - sectorMapBackgroundIx1, sectorMapBackgroundIy2 - sectorMapBackgroundIy1);
+            if (geoSep <= 1e-8) {
+                if (hint) hint.textContent = 'The two geographic points must not be identical. Adjust coordinates.';
+            } else if (imgSep <= 2) {
+                if (hint) hint.textContent = 'The two image points are too close. Pick two distinct points on the image.';
+            } else if (hint) {
+                hint.textContent = 'Review coordinates, then click ADD to map.';
+            }
+        }
+    }
+    sectorMapBackgroundWizardRefreshAddEnabled();
+}
+
+function openSectorMapBackgroundWizard() {
+    hideSectorMapContextMenu();
+    if (!document.getElementById('editSectorModal')?.classList.contains('active')) {
+        alert('Open Edit Airspace to add a map background.');
+        return;
+    }
+    resetSectorMapBackgroundWizard({ revokePendingUrl: true });
+    const titleEl = document.getElementById('sectorMapBackgroundModalTitle');
+    if (titleEl) titleEl.textContent = 'Add Background';
+    openModal('sectorMapBackgroundModal');
+    ensureSectorMapBackgroundPanZoomListeners();
+}
+
+function renderSectorMapBackgroundEditPickList() {
+    const el = document.getElementById('sectorMapBackgroundEditPickList');
+    if (!el) return;
+    if (!sectorMapSessionBackgroundLayers.length) {
+        el.innerHTML = '<div class="hint-text">No backgrounds added yet.</div>';
+        return;
+    }
+    el.innerHTML = sectorMapSessionBackgroundLayers.map((layer, i) => {
+        const name = (layer.pictureName && String(layer.pictureName).trim()) || ('Picture ' + (i + 1));
+        return `<button type="button" class="sector-map-bg-edit-pick-item" data-layer-index="${i}" role="option">${escapeHtml(name)}</button>`;
+    }).join('');
+    el.querySelectorAll('.sector-map-bg-edit-pick-item').forEach(btn => {
+        btn.addEventListener('click', function() {
+            const i = parseInt(this.getAttribute('data-layer-index'), 10);
+            if (!isNaN(i)) openSectorMapBackgroundWizardForEdit(i);
+        });
+    });
+}
+
+function openSectorMapBackgroundEditPicker() {
+    hideSectorMapContextMenu();
+    if (!document.getElementById('editSectorModal')?.classList.contains('active')) {
+        alert('Open Edit Airspace to edit a map background.');
+        return;
+    }
+    if (!sectorMapSessionBackgroundLayers.length) {
+        alert('No backgrounds to edit. Add a background first.');
+        return;
+    }
+    renderSectorMapBackgroundEditPickList();
+    openModal('sectorMapBackgroundPickEditModal');
+}
+
+function renderSectorMapBackgroundDeletePickList() {
+    const el = document.getElementById('sectorMapBackgroundDeletePickList');
+    if (!el) return;
+    if (!sectorMapSessionBackgroundLayers.length) {
+        el.innerHTML = '<div class="hint-text">No backgrounds to delete.</div>';
+        return;
+    }
+    el.innerHTML = sectorMapSessionBackgroundLayers.map((layer, i) => {
+        const name = (layer.pictureName && String(layer.pictureName).trim()) || ('Picture ' + (i + 1));
+        return `<button type="button" class="sector-map-bg-edit-pick-item" data-layer-index="${i}" role="option">${escapeHtml(name)}</button>`;
+    }).join('');
+    el.querySelectorAll('.sector-map-bg-edit-pick-item').forEach(btn => {
+        btn.addEventListener('click', function() {
+            const i = parseInt(this.getAttribute('data-layer-index'), 10);
+            if (!isNaN(i)) openSectorMapBackgroundConfirmDeleteOne(i);
+        });
+    });
+}
+
+function openSectorMapBackgroundDeletePicker() {
+    hideSectorMapContextMenu();
+    if (!document.getElementById('editSectorModal')?.classList.contains('active')) {
+        alert('Open Edit Airspace to delete a map background.');
+        return;
+    }
+    if (!sectorMapSessionBackgroundLayers.length) {
+        alert('No backgrounds to delete. Add a background first.');
+        return;
+    }
+    pendingDeleteBackgroundIndex = null;
+    renderSectorMapBackgroundDeletePickList();
+    openModal('sectorMapBackgroundPickDeleteModal');
+}
+
+function openSectorMapBackgroundConfirmDeleteOne(layerIndex) {
+    const layer = sectorMapSessionBackgroundLayers[layerIndex];
+    if (!layer) return;
+    const name = (layer.pictureName && String(layer.pictureName).trim()) || ('Picture ' + (layerIndex + 1));
+    const msgEl = document.getElementById('sectorMapBackgroundConfirmDeleteOneMessage');
+    if (msgEl) msgEl.textContent = 'Do you want to delete ' + name + '?';
+    pendingDeleteBackgroundIndex = layerIndex;
+    closeModal('sectorMapBackgroundPickDeleteModal');
+    openModal('sectorMapBackgroundConfirmDeleteOneModal');
+}
+
+function openSectorMapBackgroundConfirmDeleteAllFromPicker() {
+    closeModal('sectorMapBackgroundPickDeleteModal');
+    openModal('sectorMapBackgroundConfirmDeleteAllModal');
+}
+
+function openSectorMapBackgroundWizardForEdit(layerIndex) {
+    if (!document.getElementById('editSectorModal')?.classList.contains('active')) {
+        alert('Open Edit Airspace to edit a map background.');
+        return;
+    }
+    const layer = sectorMapSessionBackgroundLayers[layerIndex];
+    if (!layer || !layer.blobUrl) {
+        alert('Background not found.');
+        return;
+    }
+    closeModal('sectorMapBackgroundPickEditModal');
+    resetSectorMapBackgroundWizard({ revokePendingUrl: true });
+    sectorMapBackgroundWizardEditIndex = layerIndex;
+    sectorMapBackgroundWizardEditOriginalBlobUrl = layer.blobUrl;
+    sectorMapBackgroundWizardObjectUrl = layer.blobUrl;
+    sectorMapBackgroundWizardChosenFileName = (layer.pictureName && String(layer.pictureName).trim()) || null;
+
+    sectorMapBackgroundIx1 = layer.ix1;
+    sectorMapBackgroundIy1 = layer.iy1;
+    sectorMapBackgroundIx2 = layer.ix2;
+    sectorMapBackgroundIy2 = layer.iy2;
+
+    const setDmsFields = (latId, lonId, lat, lon) => {
+        const la = document.getElementById(latId);
+        const lo = document.getElementById(lonId);
+        if (la) la.value = formatDMS(decimalToDMS(lat, true), true);
+        if (lo) lo.value = formatDMS(decimalToDMS(lon, false), false);
+    };
+    setDmsFields('sectorMapBgLat1', 'sectorMapBgLon1', layer.lat1, layer.lon1);
+    setDmsFields('sectorMapBgLat2', 'sectorMapBgLon2', layer.lat2, layer.lon2);
+
+    sectorMapBackgroundWizardStep = 'coords2';
+    const panel = document.getElementById('sectorMapBackgroundCalibPanel');
+    const b1 = document.getElementById('sectorMapBackgroundCoordBlock1');
+    const b2 = document.getElementById('sectorMapBackgroundCoordBlock2');
+    if (b1) b1.style.display = 'block';
+    if (b2) b2.style.display = 'block';
+    if (panel) panel.style.display = 'none';
+
+    const hint = document.getElementById('sectorMapBackgroundCalibHint');
+    if (hint) {
+        hint.textContent = 'Edit calibration points, coordinates, or replace the image (new file resets point placement). Click ADD to map to save changes, or Cancel to keep the map as it was.';
+    }
+
+    const titleEl = document.getElementById('sectorMapBackgroundModalTitle');
+    if (titleEl) titleEl.textContent = 'Edit Background';
+
+    const img = document.getElementById('sectorMapBackgroundCalibImg');
+    if (img) {
+        img.onload = function() {
+            if (panel) panel.style.display = 'block';
+            sectorMapBackgroundResetPreviewPanZoom();
+            ensureSectorMapBackgroundPanZoomListeners();
+            const host = document.getElementById('sectorMapBackgroundImgHost');
+            const m1 = document.getElementById('sectorMapBgMarker1');
+            const m2 = document.getElementById('sectorMapBgMarker2');
+            if (m1 && host) positionSectorMapBackgroundMarker(host, sectorMapBackgroundIx1, sectorMapBackgroundIy1, m1);
+            if (m2 && host) positionSectorMapBackgroundMarker(host, sectorMapBackgroundIx2, sectorMapBackgroundIy2, m2);
+            requestAnimationFrame(function() {
+                sectorMapBackgroundRefreshCalibMarkers();
+            });
+            sectorMapBackgroundWizardRefreshAddEnabled();
+        };
+        img.src = layer.blobUrl;
+    }
+    openModal('sectorMapBackgroundModal');
+    ensureSectorMapBackgroundPanZoomListeners();
+}
+
+function applySectorMapBackgroundToMapFromWizard() {
+    const url = sectorMapBackgroundWizardObjectUrl;
+    if (!url) return;
+    const isEdit = sectorMapBackgroundWizardEditIndex != null;
+    const editIdx = sectorMapBackgroundWizardEditIndex;
+    sectorMapBackgroundResolveExistingWaypointFields();
+    const lat1 = parseLatitudeDMSegment(document.getElementById('sectorMapBgLat1')?.value);
+    const lon1 = parseLongitudeDMSegment(document.getElementById('sectorMapBgLon1')?.value);
+    const lat2 = parseLatitudeDMSegment(document.getElementById('sectorMapBgLat2')?.value);
+    const lon2 = parseLongitudeDMSegment(document.getElementById('sectorMapBgLon2')?.value);
+    if (lat1 == null || lon1 == null || lat2 == null || lon2 == null ||
+        !sectorMapBackgroundGeoPairValid(lat1, lon1) || !sectorMapBackgroundGeoPairValid(lat2, lon2)) {
+        alert('Enter valid coordinates for both points: latitude DDMMSS + N/S, longitude DDDMMSS + E/W (e.g. 232545N and 0754255E).');
+        return;
+    }
+    const imgSep = Math.hypot(sectorMapBackgroundIx2 - sectorMapBackgroundIx1, sectorMapBackgroundIy2 - sectorMapBackgroundIy1);
+    const geoSep = Math.hypot(lat2 - lat1, lon2 - lon1);
+    if (imgSep <= 2) {
+        alert('The two points on the image must be farther apart.');
+        return;
+    }
+    if (geoSep <= 1e-8) {
+        alert('The two geographic positions must be different.');
+        return;
+    }
+    const pictureName = (sectorMapBackgroundWizardChosenFileName && String(sectorMapBackgroundWizardChosenFileName).trim()) ||
+        (isEdit && sectorMapSessionBackgroundLayers[editIdx] && sectorMapSessionBackgroundLayers[editIdx].pictureName &&
+            String(sectorMapSessionBackgroundLayers[editIdx].pictureName).trim()) ||
+        (isEdit ? 'Picture ' + (editIdx + 1) : 'Background');
+    const im = new Image();
+    im.onload = () => {
+        const newLayer = {
+            blobUrl: url,
+            image: im,
+            ix1: sectorMapBackgroundIx1,
+            iy1: sectorMapBackgroundIy1,
+            lat1,
+            lon1,
+            ix2: sectorMapBackgroundIx2,
+            iy2: sectorMapBackgroundIy2,
+            lat2,
+            lon2,
+            naturalWidth: im.naturalWidth,
+            naturalHeight: im.naturalHeight,
+            pictureName
+        };
+        if (isEdit && editIdx != null && sectorMapSessionBackgroundLayers[editIdx]) {
+            const old = sectorMapSessionBackgroundLayers[editIdx];
+            if (old && old.blobUrl && old.blobUrl !== url) {
+                try { URL.revokeObjectURL(old.blobUrl); } catch (e) {}
+            }
+            sectorMapSessionBackgroundLayers[editIdx] = newLayer;
+        } else {
+            sectorMapSessionBackgroundLayers.push(newLayer);
+        }
+        sectorMapBackgroundWizardObjectUrl = null;
+        sectorMapBackgroundWizardEditIndex = null;
+        sectorMapBackgroundWizardEditOriginalBlobUrl = null;
+        sectorMapBackgroundWizardChosenFileName = null;
+        resetSectorMapBackgroundWizard({ revokePendingUrl: false });
+        closeModal('sectorMapBackgroundModal');
+        try { drawCanvas(); } catch (e) {}
+    };
+    im.onerror = () => {
+        alert('Could not load the image for the map.');
+    };
+    im.src = url;
+}
+
+function sectorMapAddAtcSectorSelectionKey(sel) {
+    if (!sel || !sel.kind) return '';
+    if (sel.kind === 'waypoint') return `wp:${sel.id}`;
+    if (sel.kind === 'atcVertex') return `av:${sel.atcId}:${sel.ptIndex}`;
+    if (sel.kind === 'free') return `fr:${sel.uid}`;
+    return '';
+}
+
+function sectorMapAddAtcSectorLatLonNameFromSelection(sel) {
+    if (!sel || !sel.kind) return null;
+    if (sel.kind === 'waypoint') {
+        const w = waypoints.find(x => x && x.id === sel.id);
+        if (!w || typeof w.latitude !== 'number' || typeof w.longitude !== 'number') return null;
+        return { latitude: w.latitude, longitude: w.longitude, name: (w.name || 'WP').toString() };
+    }
+    if (sel.kind === 'atcVertex') {
+        const s = atcSectors.find(x => x && String(x.id) === String(sel.atcId));
+        const pts = s?.boundary?.points;
+        const p = pts && pts[sel.ptIndex];
+        if (!p || typeof p.latitude !== 'number' || typeof p.longitude !== 'number') return null;
+        return { latitude: p.latitude, longitude: p.longitude, name: (p.name || 'WP').toString() };
+    }
+    if (sel.kind === 'free') {
+        if (typeof sel.latitude !== 'number' || typeof sel.longitude !== 'number') return null;
+        return { latitude: sel.latitude, longitude: sel.longitude, name: (sel.name || 'BMAP').toString() };
+    }
+    return null;
+}
+
+function atcSectorBoundaryVerticesInteractiveForMap() {
+    return sectorMapAddAtcSectorActive || (sectorMapAtcSectorEditActive && sectorMapAtcSectorEditTargetId);
+}
+
+function findAtcSectorBoundaryVertexAtCanvasPixel(canvasX, canvasY, thresholdPx) {
+    if (!canvas || !isFinite(canvasX) || !isFinite(canvasY) || !atcSectorBoundaryVerticesInteractiveForMap()) return null;
+    updateCentreWaypoint();
+    const { ox: effectiveOriginX, oy: effectiveOriginY } = getSectorCanvasEffectiveOriginPx();
+    if (!isFinite(zoomLevel) || zoomLevel <= 0) return null;
+    const sectorLonScale = getSectorMapLonCosScale();
+    const thrSq = thresholdPx * thresholdPx;
+    let best = null;
+    let bestD = Infinity;
+    atcSectors.forEach(s => {
+        if (!s || !s.boundary || !Array.isArray(s.boundary.points)) return;
+        s.boundary.points.forEach((p, ptIndex) => {
+            if (!p || typeof p.latitude !== 'number' || typeof p.longitude !== 'number') return;
+            if (!isFinite(p.latitude) || !isFinite(p.longitude)) return;
+            let relLon = p.longitude;
+            let relLat = p.latitude;
+            if (centreWaypoint && isFinite(centreWaypoint.latitude) && isFinite(centreWaypoint.longitude)) {
+                relLon = p.longitude - centreWaypoint.longitude;
+                relLat = p.latitude - centreWaypoint.latitude;
+            }
+            const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
+            const y = effectiveOriginY - relLat * zoomLevel;
+            if (!isFinite(x) || !isFinite(y)) return;
+            const dx = canvasX - x;
+            const dy = canvasY - y;
+            const d = dx * dx + dy * dy;
+            if (d < bestD) {
+                bestD = d;
+                best = { atcId: String(s.id), ptIndex, point: p, x, y };
+            }
+        });
+    });
+    if (!best || bestD > thrSq) return null;
+    return best;
+}
+
+function findSectorMapAddAtcSectorFreeHitAtCanvasPixel(canvasX, canvasY, thresholdPx) {
+    if (!sectorMapAddAtcSectorSelection.length) return null;
+    updateCentreWaypoint();
+    const { ox: effectiveOriginX, oy: effectiveOriginY } = getSectorCanvasEffectiveOriginPx();
+    if (!isFinite(zoomLevel) || zoomLevel <= 0) return null;
+    const sectorLonScale = getSectorMapLonCosScale();
+    const thrSq = thresholdPx * thresholdPx;
+    for (let i = sectorMapAddAtcSectorSelection.length - 1; i >= 0; i--) {
+        const sel = sectorMapAddAtcSectorSelection[i];
+        if (!sel || sel.kind !== 'free') continue;
+        if (typeof sel.latitude !== 'number' || typeof sel.longitude !== 'number') continue;
+        let relLon = sel.longitude;
+        let relLat = sel.latitude;
+        if (centreWaypoint && isFinite(centreWaypoint.latitude) && isFinite(centreWaypoint.longitude)) {
+            relLon = sel.longitude - centreWaypoint.longitude;
+            relLat = sel.latitude - centreWaypoint.latitude;
+        }
+        const x = effectiveOriginX + relLon * zoomLevel * sectorLonScale;
+        const y = effectiveOriginY - relLat * zoomLevel;
+        if (!isFinite(x) || !isFinite(y)) continue;
+        const dx = canvasX - x;
+        const dy = canvasY - y;
+        if (dx * dx + dy * dy <= thrSq) return sel;
+    }
+    return null;
+}
+
+/** Hit order: waypoint triangle → free pick → ATC boundary vertex → canvas. */
+function sectorMapAddAtcSectorPickHit(canvasX, canvasY) {
+    const wp = findSectorWaypointAtCanvasPixel(canvasX, canvasY);
+    if (wp) return { hit: 'waypoint', waypoint: wp };
+    const freeHit = findSectorMapAddAtcSectorFreeHitAtCanvasPixel(canvasX, canvasY, 12);
+    if (freeHit) return { hit: 'free', freeSel: freeHit };
+    const vtx = findAtcSectorBoundaryVertexAtCanvasPixel(canvasX, canvasY, 14);
+    if (vtx) return { hit: 'atcVertex', atcId: vtx.atcId, ptIndex: vtx.ptIndex, point: vtx.point };
+    return { hit: 'canvas' };
+}
+
+function selectionEntryFromAddAtcHit(pick) {
+    if (!pick) return null;
+    if (pick.hit === 'waypoint' && pick.waypoint?.id) {
+        return { kind: 'waypoint', id: pick.waypoint.id };
+    }
+    if (pick.hit === 'atcVertex') {
+        return { kind: 'atcVertex', atcId: pick.atcId, ptIndex: pick.ptIndex };
+    }
+    if (pick.hit === 'free' && pick.freeSel && pick.freeSel.kind === 'free' && pick.freeSel.uid) {
+        return pick.freeSel;
+    }
+    return null;
+}
+
+function formatBoundaryTextFromLatLonPointRows(rows) {
+    if (!rows || !rows.length) return '';
+    return rows.map(point => {
+        const latDMS = decimalToDMS(point.latitude, true);
+        const lonDMS = decimalToDMS(point.longitude, false);
+        const latStr = formatDMS(latDMS, true).replace(/\s/g, '');
+        const lonStr = formatDMS(lonDMS, false).replace(/\s/g, '');
+        return `${point.name || 'WP'} ${latStr} ${lonStr}`;
+    }).join('\n');
+}
+
 /** Add-waypoint map placement: DMS only + exit hint (no decimal line). */
 function formatSectorMapWaypointPlacementHint(lat, lon) {
     if (!isFinite(lat) || !isFinite(lon)) return '—\nRight click to exit';
@@ -16969,6 +21197,448 @@ function formatSectorMapWaypointPlacementHint(lat, lon) {
     const lo = decimalToDMS(lon, false);
     const dms = `${la.degrees}° ${la.minutes}' ${la.seconds}" ${la.direction}  ${lo.degrees}° ${lo.minutes}' ${lo.seconds}" ${lo.direction}`;
     return `${dms}\nRight click to exit`;
+}
+
+function formatSectorMapAddAtcSectorHint(lat, lon) {
+    const coord = formatSectorMapWaypointPlacementHint(lat, lon).replace(/\nRight click to exit$/, '');
+    return `${coord}\nMiddle-click: select · Again: deselect · First point (3+ pts): close · Right-click: cancel`;
+}
+
+function hideSectorMapAtcSectorEditCommitMenu() {
+    const menu = document.getElementById('sectorMapAtcSectorEditCommitMenu');
+    if (menu) menu.style.display = 'none';
+}
+
+function showSectorMapAtcSectorEditCommitMenu(clientX, clientY) {
+    const menu = document.getElementById('sectorMapAtcSectorEditCommitMenu');
+    if (!menu) return;
+    menu.style.display = 'block';
+    const place = () => {
+        const w = menu.offsetWidth || 200;
+        const h = menu.offsetHeight || 80;
+        menu.style.left = `${Math.max(8, Math.min(clientX, window.innerWidth - w - 8))}px`;
+        menu.style.top = `${Math.max(8, Math.min(clientY, window.innerHeight - h - 8))}px`;
+    };
+    place();
+    requestAnimationFrame(place);
+}
+
+function hideSectorMapAtcSectorEditPickDisambigPanel() {
+    sectorMapAtcSectorEditPickDisambigVisible = false;
+    sectorMapAtcSectorEditPickDisambigIds = [];
+    sectorMapAtcSectorEditPickBoxHoverId = null;
+    const panel = document.getElementById('sectorMapEditAtcSectorDisambigPanel');
+    if (panel) {
+        panel.style.display = 'none';
+        panel.innerHTML = '';
+    }
+}
+
+function showSectorMapAtcSectorEditPickDisambigPanel(atcIds, clientX, clientY) {
+    sectorMapAtcSectorEditPickDisambigVisible = true;
+    sectorMapAtcSectorEditPickDisambigIds = atcIds.slice();
+    sectorMapAtcSectorEditPickBoxHoverId = null;
+    const panel = document.getElementById('sectorMapEditAtcSectorDisambigPanel');
+    if (!panel) return;
+    panel.innerHTML = '';
+    atcIds.forEach(aid => {
+        const s = atcSectors.find(x => x && x.id === aid);
+        const name = s && s.name ? String(s.name) : String(aid);
+        const box = document.createElement('button');
+        box.type = 'button';
+        box.className = 'sector-map-delete-route-disambig-item';
+        box.dataset.atcSectorId = aid;
+        box.textContent = name;
+        box.addEventListener('mouseenter', () => {
+            if (!sectorMapAtcSectorEditActive || sectorMapAtcSectorEditTargetId) return;
+            sectorMapAtcSectorEditPickBoxHoverId = aid;
+            try { drawCanvas(); } catch (e) {}
+        });
+        const commitPick = (ev, id) => {
+            if (ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
+            }
+            hideSectorMapAtcSectorEditPickDisambigPanel();
+            beginSectorMapAtcSectorEditDraft(id);
+            try { drawCanvas(); } catch (e2) {}
+        };
+        box.addEventListener('mouseup', ev => {
+            if (ev.button !== 0) return;
+            commitPick(ev, aid);
+        });
+        box.addEventListener('keydown', ev => {
+            if (ev.key !== 'Enter' && ev.key !== ' ') return;
+            commitPick(ev, aid);
+        });
+        panel.appendChild(box);
+    });
+    panel.onmouseleave = function () {
+        if (!sectorMapAtcSectorEditActive || sectorMapAtcSectorEditTargetId) return;
+        sectorMapAtcSectorEditPickBoxHoverId = null;
+        try { drawCanvas(); } catch (e) {}
+    };
+    panel.style.display = 'flex';
+    panel.style.flexDirection = 'column';
+    const place = () => {
+        const w = panel.offsetWidth || 200;
+        const h = panel.offsetHeight || 120;
+        const left = Math.max(8, Math.min(clientX + 8, window.innerWidth - w - 8));
+        const top = Math.max(8, Math.min(clientY + 8, window.innerHeight - h - 8));
+        panel.style.left = `${left}px`;
+        panel.style.top = `${top}px`;
+    };
+    place();
+    requestAnimationFrame(place);
+}
+
+function sectorMapAtcSectorEditClearDragListeners() {
+    document.removeEventListener('mousemove', sectorMapAtcSectorEditDragDocMouseMove, true);
+    document.removeEventListener('mouseup', sectorMapAtcSectorEditDragDocMouseUp, true);
+}
+
+function sectorMapAtcSectorEditNewPointFromAcquire(px) {
+    if (!px) return null;
+    const pick = sectorMapAtcEditPickHitForAcquire(px.x, px.y);
+    const ent = selectionEntryFromAddAtcHit(pick);
+    if (ent) return ent;
+    const ll = canvasPixelToSectorLatLon(px.x, px.y);
+    if (!isFinite(ll.latitude) || !isFinite(ll.longitude)) return null;
+    sectorMapAtcSectorEditFreeSeq += 1;
+    return {
+        kind: 'free',
+        uid: `ed_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+        latitude: ll.latitude,
+        longitude: ll.longitude,
+        name: `BMAP${sectorMapAtcSectorEditFreeSeq}`
+    };
+}
+
+function sectorMapAtcSectorEditDragDocMouseMove(e) {
+    if (!sectorMapAtcSectorEditDragType || !canvas) return;
+    const px = eventToSectorCanvasPixel(e);
+    if (px && isFinite(px.x) && isFinite(px.y)) {
+        sectorMapAtcSectorEditDragCursorX = px.x;
+        sectorMapAtcSectorEditDragCursorY = px.y;
+    }
+    const pick = px ? sectorMapAtcEditPickHitForAcquire(px.x, px.y) : null;
+    let nw = null;
+    let nk = null;
+    if (pick && pick.hit === 'waypoint') nw = pick.waypoint.id;
+    else if (pick && pick.hit === 'atcVertex') nk = `${pick.atcId}:${pick.ptIndex}`;
+    if (nw !== sectorMapAtcSectorEditDragAcquireWaypointId || nk !== sectorMapAtcSectorEditDragAcquireAtcKey) {
+        sectorMapAtcSectorEditDragAcquireWaypointId = nw;
+        sectorMapAtcSectorEditDragAcquireAtcKey = nk;
+    }
+    try { drawCanvas(); } catch (err) {}
+}
+
+function sectorMapAtcSectorEditDragDocMouseUp(e) {
+    if (!sectorMapAtcSectorEditDragType) return;
+    sectorMapAtcSectorEditClearDragListeners();
+    const px = eventToSectorCanvasPixel(e);
+    const newPt = px ? sectorMapAtcSectorEditNewPointFromAcquire(px) : null;
+    if (newPt && sectorMapAtcSectorEditDragType === 'insert' && sectorMapAtcSectorEditInsertSegIndex != null) {
+        const k = sectorMapAtcSectorEditInsertSegIndex;
+        const n = sectorMapAtcSectorEditDraftPoints.length;
+        if (k === n - 1) sectorMapAtcSectorEditDraftPoints.splice(n, 0, newPt);
+        else sectorMapAtcSectorEditDraftPoints.splice(k + 1, 0, newPt);
+    }
+    sectorMapAtcSectorEditDragType = null;
+    sectorMapAtcSectorEditInsertSegIndex = null;
+    sectorMapAtcSectorEditDragAcquireWaypointId = null;
+    sectorMapAtcSectorEditDragAcquireAtcKey = null;
+    sectorMapAtcSectorEditDragAnchorX = null;
+    sectorMapAtcSectorEditDragAnchorY = null;
+    sectorMapAtcSectorEditDragCursorX = null;
+    sectorMapAtcSectorEditDragCursorY = null;
+    try { drawCanvas(); } catch (err) {}
+}
+
+function sectorMapAtcSectorEditBeginInsertDrag(segIdx, grabCanvasX, grabCanvasY) {
+    sectorMapAtcSectorEditDragType = 'insert';
+    sectorMapAtcSectorEditInsertSegIndex = segIdx;
+    sectorMapAtcSectorEditDragAcquireWaypointId = null;
+    sectorMapAtcSectorEditDragAcquireAtcKey = null;
+    const n = sectorMapAtcSectorEditDraftPoints.length;
+    let j = segIdx + 1;
+    if (j >= n) j = 0;
+    const p0 = sectorMapAtcEditCanvasXYForDraftIndex(segIdx);
+    const p1 = sectorMapAtcEditCanvasXYForDraftIndex(j);
+    if (p0 && p1) {
+        const c = sectorMapRouteEditClosestPointOnSegmentXY(grabCanvasX, grabCanvasY, p0.x, p0.y, p1.x, p1.y);
+        sectorMapAtcSectorEditDragAnchorX = c.x;
+        sectorMapAtcSectorEditDragAnchorY = c.y;
+    } else {
+        sectorMapAtcSectorEditDragAnchorX = grabCanvasX;
+        sectorMapAtcSectorEditDragAnchorY = grabCanvasY;
+    }
+    sectorMapAtcSectorEditDragCursorX = grabCanvasX;
+    sectorMapAtcSectorEditDragCursorY = grabCanvasY;
+    document.addEventListener('mousemove', sectorMapAtcSectorEditDragDocMouseMove, true);
+    document.addEventListener('mouseup', sectorMapAtcSectorEditDragDocMouseUp, true);
+    try { drawCanvas(); } catch (e) {}
+}
+
+function beginSectorMapAtcSectorEditDraft(atcId) {
+    const s = atcSectors.find(x => x && x.id === atcId);
+    if (!s || !s.boundary) return;
+    sectorMapAtcSectorEditTargetId = atcId;
+    sectorMapAtcSectorEditOriginalBoundary = JSON.parse(JSON.stringify(s.boundary));
+    sectorMapAtcSectorEditDraftPoints = (s.boundary.points || []).map((p, i) => ({
+        kind: 'free',
+        uid: `d0_${atcId}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+        latitude: p.latitude,
+        longitude: p.longitude,
+        name: (p.name || `P${i}`).toString()
+    }));
+    sectorMapAtcSectorEditPickHoverSegmentIds = [];
+    sectorMapAtcSectorEditFreeSeq = 0;
+    hideSectorMapAtcSectorEditPickDisambigPanel();
+    hideSectorMapAtcSectorEditCommitMenu();
+}
+
+function applySectorMapAtcSectorEditSave() {
+    if (!sectorMapAtcSectorEditTargetId) return;
+    const idx = atcSectors.findIndex(s => s && s.id === sectorMapAtcSectorEditTargetId);
+    if (idx < 0) return;
+    const pts = [];
+    for (let i = 0; i < sectorMapAtcSectorEditDraftPoints.length; i++) {
+        const r = sectorMapAddAtcSectorLatLonNameFromSelection(sectorMapAtcSectorEditDraftPoints[i]);
+        if (r) pts.push({ name: r.name, latitude: r.latitude, longitude: r.longitude });
+    }
+    if (pts.length < 2) {
+        alert('Boundary needs at least 2 points.');
+        return;
+    }
+    const prev = atcSectors[idx];
+    prev.boundary = prev.boundary || {};
+    prev.boundary.points = pts;
+    if (!prev.boundary.id) prev.boundary.id = newSectorEntityId('bd');
+    syncBoundariesFromAtcSectors();
+    renderBoundariesList();
+    hideSectorMapAtcSectorEditCommitMenu();
+    endSectorMapAtcSectorEditMode();
+    try { drawCanvas(); } catch (e) {}
+}
+
+function cancelSectorMapAtcSectorEditDraft() {
+    const idx = atcSectors.findIndex(s => s && s.id === sectorMapAtcSectorEditTargetId);
+    if (idx >= 0 && sectorMapAtcSectorEditOriginalBoundary) {
+        atcSectors[idx].boundary = JSON.parse(JSON.stringify(sectorMapAtcSectorEditOriginalBoundary));
+    }
+    syncBoundariesFromAtcSectors();
+    renderBoundariesList();
+    hideSectorMapAtcSectorEditCommitMenu();
+    endSectorMapAtcSectorEditMode();
+    try { drawCanvas(); } catch (e) {}
+}
+
+function endSectorMapAtcSectorEditMode() {
+    sectorMapAtcSectorEditActive = false;
+    sectorMapAtcSectorEditTargetId = null;
+    sectorMapAtcSectorEditDraftPoints = [];
+    sectorMapAtcSectorEditOriginalBoundary = null;
+    sectorMapAtcSectorEditPickHoverSegmentIds = [];
+    if (sectorMapAtcSectorEditPickHoverRaf != null) {
+        cancelAnimationFrame(sectorMapAtcSectorEditPickHoverRaf);
+        sectorMapAtcSectorEditPickHoverRaf = null;
+    }
+    if (sectorMapAtcSectorEditDraftHoverRaf != null) {
+        cancelAnimationFrame(sectorMapAtcSectorEditDraftHoverRaf);
+        sectorMapAtcSectorEditDraftHoverRaf = null;
+    }
+    sectorMapAtcSectorEditClearDragListeners();
+    sectorMapAtcSectorEditDragType = null;
+    sectorMapAtcSectorEditInsertSegIndex = null;
+    sectorMapAtcSectorEditDragAcquireWaypointId = null;
+    sectorMapAtcSectorEditDragAcquireAtcKey = null;
+    sectorMapAtcSectorEditDragAnchorX = null;
+    sectorMapAtcSectorEditDragAnchorY = null;
+    sectorMapAtcSectorEditDragCursorX = null;
+    sectorMapAtcSectorEditDragCursorY = null;
+    sectorMapAtcSectorEditHoverWaypointId = null;
+    sectorMapAtcSectorEditHoverAtcKey = null;
+    sectorMapAtcSectorEditFreeSeq = 0;
+    document.removeEventListener('mousemove', onSectorMapAtcSectorEditDocMouseMove, true);
+    document.removeEventListener('keydown', onSectorMapAtcSectorEditKeydown, true);
+    document.getElementById('editSectorModal')?.removeEventListener('contextmenu', onEditSectorContextMenuWhileAtcSectorEditMapMode, true);
+    hideSectorMapAtcSectorEditPickDisambigPanel();
+    hideSectorMapAtcSectorEditCommitMenu();
+    const hint = document.getElementById('sectorMapEditAtcSectorModeHint');
+    if (hint) {
+        hint.style.display = 'none';
+        hint.textContent = '';
+    }
+    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive &&
+        !sectorMapAddRoutePickingActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive && !sectorMapAddAtcSectorActive && !sectorMapAtcSectorDeleteActive) {
+        canvas.style.cursor = '';
+    }
+    try { drawCanvas(); } catch (e) {}
+}
+
+function startSectorMapAtcSectorEditMode() {
+    hideSectorMapContextMenu();
+    hideSectorMapAtcSectorEditCommitMenu();
+    if (!currentSectorId) {
+        alert('Please select an airspace first');
+        return;
+    }
+    const hasDrawable = atcSectors.some(s => s && s.boundary && s.boundary.points && s.boundary.points.length >= 2);
+    if (!hasDrawable) {
+        alert('No ATC sector boundaries to edit on the map.');
+        return;
+    }
+    try { endSectorMapAddAtcSectorMode(); } catch (eA) {}
+    try { endSectorMapAddRoutePickingMode(); } catch (eR) {}
+    try { endSectorMapRouteDeleteMode(); } catch (eD) {}
+    try { endSectorMapAtcSectorDeleteMode(); } catch (eAtcDel) {}
+    try { endSectorMapRouteEditMode(); } catch (eE) {}
+    endSectorMapWaypointPlacement();
+    endSectorMapWaypointDeleteMode();
+    endSectorMapWaypointEditMode();
+    endSectorMapAtcSectorEditMode();
+    sectorMapAtcSectorEditActive = true;
+    sectorMapAtcSectorEditTargetId = null;
+    sectorMapAtcSectorEditDraftPoints = [];
+    sectorMapAtcSectorEditOriginalBoundary = null;
+    document.addEventListener('mousemove', onSectorMapAtcSectorEditDocMouseMove, true);
+    document.addEventListener('keydown', onSectorMapAtcSectorEditKeydown, true);
+    document.getElementById('editSectorModal')?.addEventListener('contextmenu', onEditSectorContextMenuWhileAtcSectorEditMapMode, true);
+    if (canvas) canvas.style.cursor = 'crosshair';
+    try { drawCanvas(); } catch (e2) {}
+}
+
+function onSectorMapAtcSectorEditDocMouseMove(e) {
+    if (!sectorMapAtcSectorEditActive || !canvas) return;
+    const hint = document.getElementById('sectorMapEditAtcSectorModeHint');
+    const commitMenu = document.getElementById('sectorMapAtcSectorEditCommitMenu');
+    const commitOpen = commitMenu && commitMenu.style.display !== 'none';
+    if (hint) {
+        if (commitOpen) {
+            hint.style.display = 'none';
+        } else {
+            hint.textContent = sectorMapAtcSectorEditTargetId ? 'Edit ATC Sector — middle-click vertex: remove · drag segment: add · right-click: save/cancel' : 'Edit ATC Sector — click boundary segment to select';
+            hint.style.display = 'block';
+            hint.style.left = `${e.clientX + 14}px`;
+            hint.style.top = `${e.clientY + 14}px`;
+        }
+    }
+    if (sectorMapAtcSectorEditDragType) return;
+    if (!sectorMapAtcSectorEditTargetId) {
+        if (sectorMapAtcSectorEditPickDisambigVisible) return;
+        const px = eventToSectorCanvasPixel(e);
+        if (!px) return;
+        const picked = findSectorMapAtcSectorIdsNearCanvasSegment(px.x, px.y, 12);
+        if (sectorMapAtcSectorEditPickHoverSegmentIdsEqual(picked)) return;
+        sectorMapAtcSectorEditPickHoverSegmentIds = picked;
+        if (sectorMapAtcSectorEditPickHoverRaf != null) return;
+        sectorMapAtcSectorEditPickHoverRaf = requestAnimationFrame(() => {
+            sectorMapAtcSectorEditPickHoverRaf = null;
+            if (sectorMapAtcSectorEditActive && !sectorMapAtcSectorEditTargetId) {
+                try { drawCanvas(); } catch (err) {}
+            }
+        });
+        return;
+    }
+    const px = eventToSectorCanvasPixel(e);
+    const pick = px ? sectorMapAtcEditPickHitForAcquire(px.x, px.y) : null;
+    let nw = null;
+    let nk = null;
+    if (pick && pick.hit === 'waypoint') nw = pick.waypoint.id;
+    else if (pick && pick.hit === 'atcVertex') nk = `${pick.atcId}:${pick.ptIndex}`;
+    if (nw === sectorMapAtcSectorEditHoverWaypointId && nk === sectorMapAtcSectorEditHoverAtcKey) return;
+    sectorMapAtcSectorEditHoverWaypointId = nw;
+    sectorMapAtcSectorEditHoverAtcKey = nk;
+    if (sectorMapAtcSectorEditDraftHoverRaf != null) return;
+    sectorMapAtcSectorEditDraftHoverRaf = requestAnimationFrame(() => {
+        sectorMapAtcSectorEditDraftHoverRaf = null;
+        if (sectorMapAtcSectorEditActive && sectorMapAtcSectorEditTargetId) {
+            try { drawCanvas(); } catch (err) {}
+        }
+    });
+}
+
+function onSectorMapAtcSectorEditKeydown(e) {
+    if (!sectorMapAtcSectorEditActive) return;
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        if (sectorMapAtcSectorEditTargetId) {
+            cancelSectorMapAtcSectorEditDraft();
+        } else {
+            endSectorMapAtcSectorEditMode();
+        }
+    }
+}
+
+function onEditSectorContextMenuWhileAtcSectorEditMapMode(e) {
+    if (!sectorMapAtcSectorEditActive) return;
+    e.preventDefault();
+    e.stopPropagation();
+    hideSectorMapContextMenu();
+    if (!sectorMapAtcSectorEditTargetId) {
+        endSectorMapAtcSectorEditMode();
+        return;
+    }
+    hideSectorMapAtcSectorEditCommitMenu();
+    showSectorMapAtcSectorEditCommitMenu(e.clientX, e.clientY);
+}
+
+function sectorCanvasAtcSectorEditMouseDownCapture(e) {
+    if (!sectorMapAtcSectorEditActive) return;
+    if (!document.getElementById('editSectorModal')?.classList.contains('active')) {
+        endSectorMapAtcSectorEditMode();
+        return;
+    }
+    const c = document.getElementById('sectorCanvas');
+    if (!c || e.target !== c) return;
+    const px = eventToSectorCanvasPixel(e);
+    if (!px) return;
+
+    if (!sectorMapAtcSectorEditTargetId) {
+        if (e.button !== 0) return;
+        if (sectorMapAtcSectorEditPickDisambigVisible) {
+            hideSectorMapAtcSectorEditPickDisambigPanel();
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            try { drawCanvas(); } catch (err) {}
+            return;
+        }
+        const near = findSectorMapAtcSectorIdsNearCanvasSegment(px.x, px.y, 12);
+        if (near.length === 0) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (near.length === 1) {
+            beginSectorMapAtcSectorEditDraft(near[0]);
+            try { drawCanvas(); } catch (err) {}
+            return;
+        }
+        showSectorMapAtcSectorEditPickDisambigPanel(near, e.clientX, e.clientY);
+        return;
+    }
+
+    if (sectorMapAtcSectorEditDragType) return;
+
+    if (e.button === 1) {
+        const vIdx = findAtcEditDraftVertexIndexAtCanvasPixel(px.x, px.y, 10);
+        if (vIdx >= 0) {
+            if (sectorMapAtcSectorEditDraftPoints.length <= 2) {
+                alert('Boundary must keep at least 2 points.');
+            } else {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                sectorMapAtcSectorEditDraftPoints.splice(vIdx, 1);
+                try { drawCanvas(); } catch (err) {}
+            }
+            return;
+        }
+        const segIdx = findAtcEditDraftSegmentIndexNearCanvasPixel(px.x, px.y, 14);
+        if (segIdx >= 0) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            sectorMapAtcSectorEditBeginInsertDrag(segIdx, px.x, px.y);
+        }
+    }
 }
 
 function populateAddWaypointDmsFromDecimal(latitude, longitude) {
@@ -17063,7 +21733,7 @@ function endSectorMapWaypointPlacement() {
         hint.style.display = 'none';
         hint.textContent = '';
     }
-    if (canvas && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive && !sectorMapAddRoutePickingActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive) canvas.style.cursor = '';
+    if (canvas && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive && !sectorMapAddRoutePickingActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive && !sectorMapAddAtcSectorActive && !sectorMapAtcSectorEditActive && !sectorMapAtcSectorDeleteActive) canvas.style.cursor = '';
 }
 
 function endSectorMapWaypointDeleteMode() {
@@ -17081,7 +21751,7 @@ function endSectorMapWaypointDeleteMode() {
         delHint.style.display = 'none';
         delHint.textContent = '';
     }
-    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointEditActive && !sectorMapAddRoutePickingActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive) canvas.style.cursor = '';
+    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointEditActive && !sectorMapAddRoutePickingActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive && !sectorMapAtcSectorDeleteActive) canvas.style.cursor = '';
     try { drawCanvas(); } catch (e) {}
 }
 
@@ -17100,7 +21770,7 @@ function endSectorMapWaypointEditMode() {
         editHint.style.display = 'none';
         editHint.textContent = '';
     }
-    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive && !sectorMapAddRoutePickingActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive) canvas.style.cursor = '';
+    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive && !sectorMapAddRoutePickingActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive && !sectorMapAtcSectorDeleteActive) canvas.style.cursor = '';
     try { drawCanvas(); } catch (e) {}
 }
 
@@ -17121,7 +21791,7 @@ function endSectorMapAddRoutePickingMode() {
         hint.textContent = '';
     }
     hideSectorMapAddRouteCommitMenu();
-    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive) {
+    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive && !sectorMapAtcSectorDeleteActive) {
         canvas.style.cursor = '';
     }
     try { drawCanvas(); } catch (e) {}
@@ -17230,7 +21900,7 @@ function endSectorMapRouteDeleteMode() {
     if (drm && drm.classList.contains('active')) {
         closeModal('deleteRouteConfirmModal');
     }
-    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive && !sectorMapAddRoutePickingActive && !sectorMapRouteEditActive) {
+    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive && !sectorMapAddRoutePickingActive && !sectorMapRouteEditActive && !sectorMapAddAtcSectorActive && !sectorMapAtcSectorEditActive && !sectorMapAtcSectorDeleteActive) {
         canvas.style.cursor = '';
     }
     try { drawCanvas(); } catch (e) {}
@@ -17291,6 +21961,9 @@ function startSectorMapRouteDeleteMode() {
         alert('No routes to delete on the map.');
         return;
     }
+    try { endSectorMapAddAtcSectorMode(); } catch (eAtc) {}
+    try { endSectorMapAtcSectorEditMode(); } catch (eAe) {}
+    try { endSectorMapAtcSectorDeleteMode(); } catch (eAtcDel) {}
     try { endSectorMapAddRoutePickingMode(); } catch (eR) {}
     try { endSectorMapRouteEditMode(); } catch (eE) {}
     endSectorMapWaypointPlacement();
@@ -17331,6 +22004,215 @@ function sectorCanvasRouteDeleteMouseDownCapture(e) {
         return;
     }
     showSectorMapRouteDeleteDisambigPanel(near, e.clientX, e.clientY);
+}
+
+function hideSectorMapAtcSectorDeleteDisambigPanel() {
+    sectorMapAtcSectorDeleteDisambigVisible = false;
+    sectorMapAtcSectorDeleteDisambigIds = [];
+    sectorMapAtcSectorDeleteBoxHoverId = null;
+    const panel = document.getElementById('sectorMapDeleteAtcSectorDisambigPanel');
+    if (panel) {
+        panel.style.display = 'none';
+        panel.innerHTML = '';
+    }
+}
+
+function showSectorMapAtcSectorDeleteDisambigPanel(atcSectorIds, clientX, clientY) {
+    sectorMapAtcSectorDeleteDisambigVisible = true;
+    sectorMapAtcSectorDeleteDisambigIds = atcSectorIds.slice();
+    sectorMapAtcSectorDeleteBoxHoverId = null;
+    const panel = document.getElementById('sectorMapDeleteAtcSectorDisambigPanel');
+    if (!panel) return;
+    panel.innerHTML = '';
+    atcSectorIds.forEach(aid => {
+        const sec = atcSectors.find(s => s && String(s.id) === String(aid));
+        const name = sec && sec.name ? String(sec.name) : String(aid);
+        const box = document.createElement('button');
+        box.type = 'button';
+        box.className = 'sector-map-delete-route-disambig-item';
+        box.dataset.atcSectorId = aid;
+        box.textContent = name;
+        box.addEventListener('mouseenter', () => {
+            if (!sectorMapAtcSectorDeleteActive) return;
+            sectorMapAtcSectorDeleteBoxHoverId = aid;
+            try { drawCanvas(); } catch (e) {}
+        });
+        const commitDisambigChoice = (ev, id) => {
+            if (ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
+            }
+            hideSectorMapAtcSectorDeleteDisambigPanel();
+            openSectorMapDeleteAtcSectorConfirmModal(id);
+            try { drawCanvas(); } catch (e) {}
+        };
+        box.addEventListener('mouseup', ev => {
+            if (ev.button !== 0) return;
+            commitDisambigChoice(ev, aid);
+        });
+        box.addEventListener('keydown', ev => {
+            if (ev.key !== 'Enter' && ev.key !== ' ') return;
+            commitDisambigChoice(ev, aid);
+        });
+        panel.appendChild(box);
+    });
+    panel.onmouseleave = function () {
+        if (!sectorMapAtcSectorDeleteActive) return;
+        sectorMapAtcSectorDeleteBoxHoverId = null;
+        try { drawCanvas(); } catch (e) {}
+    };
+    panel.style.display = 'flex';
+    panel.style.flexDirection = 'column';
+    const place = () => {
+        const w = panel.offsetWidth || 200;
+        const h = panel.offsetHeight || 120;
+        const left = Math.max(8, Math.min(clientX + 8, window.innerWidth - w - 8));
+        const top = Math.max(8, Math.min(clientY + 8, window.innerHeight - h - 8));
+        panel.style.left = `${left}px`;
+        panel.style.top = `${top}px`;
+    };
+    place();
+    requestAnimationFrame(place);
+}
+
+function openSectorMapDeleteAtcSectorConfirmModal(atcSectorId) {
+    const sec = atcSectors.find(s => s && String(s.id) === String(atcSectorId));
+    if (!sec) return;
+    pendingDeleteAtcSectorId = sec.id;
+    sectorMapAtcSectorDeleteHoverSegmentIds = [];
+    sectorMapAtcSectorDeleteBoxHoverId = null;
+    const name = sec.name ? String(sec.name) : '(unnamed)';
+    const msg = document.getElementById('deleteAtcSectorConfirmMessage');
+    if (msg) msg.textContent = `Do you want to delete ATC Sector "${name}"?`;
+    openModal('deleteAtcSectorConfirmModal');
+    try { drawCanvas(); } catch (e) {}
+}
+
+function endSectorMapAtcSectorDeleteMode() {
+    sectorMapAtcSectorDeleteActive = false;
+    sectorMapAtcSectorDeleteHoverSegmentIds = [];
+    if (sectorMapAtcSectorDeleteHoverRaf != null) {
+        cancelAnimationFrame(sectorMapAtcSectorDeleteHoverRaf);
+        sectorMapAtcSectorDeleteHoverRaf = null;
+    }
+    document.removeEventListener('mousemove', onSectorMapAtcSectorDeleteDocMouseMove, true);
+    document.removeEventListener('keydown', onSectorMapAtcSectorDeleteKeydown, true);
+    document.getElementById('editSectorModal')?.removeEventListener('contextmenu', onEditSectorContextMenuWhileAtcSectorDeleteMode, true);
+    const hint = document.getElementById('sectorMapDeleteAtcSectorModeHint');
+    if (hint) {
+        hint.style.display = 'none';
+        hint.textContent = '';
+    }
+    hideSectorMapAtcSectorDeleteDisambigPanel();
+    pendingDeleteAtcSectorId = null;
+    const dm = document.getElementById('deleteAtcSectorConfirmModal');
+    if (dm && dm.classList.contains('active')) {
+        closeModal('deleteAtcSectorConfirmModal');
+    }
+    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive && !sectorMapAddRoutePickingActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive && !sectorMapAddAtcSectorActive && !sectorMapAtcSectorEditActive) {
+        canvas.style.cursor = '';
+    }
+    try { drawCanvas(); } catch (e) {}
+}
+
+function onSectorMapAtcSectorDeleteDocMouseMove(e) {
+    if (!sectorMapAtcSectorDeleteActive || !canvas) return;
+    const hint = document.getElementById('sectorMapDeleteAtcSectorModeHint');
+    const confirmOpen = document.getElementById('deleteAtcSectorConfirmModal')?.classList.contains('active');
+    if (hint) {
+        if (confirmOpen) {
+            hint.style.display = 'none';
+        } else {
+            hint.textContent = 'Delete ATC Sector';
+            hint.style.display = 'block';
+            hint.style.left = `${e.clientX + 14}px`;
+            hint.style.top = `${e.clientY + 14}px`;
+        }
+    }
+    if (confirmOpen || sectorMapAtcSectorDeleteDisambigVisible) return;
+    const px = eventToSectorCanvasPixel(e);
+    if (!px) return;
+    const picked = findSectorMapAtcSectorIdsNearCanvasSegment(px.x, px.y, 12);
+    if (sectorMapAtcSectorDeleteHoverSegmentIdsEqual(picked)) return;
+    sectorMapAtcSectorDeleteHoverSegmentIds = picked;
+    if (sectorMapAtcSectorDeleteHoverRaf != null) return;
+    sectorMapAtcSectorDeleteHoverRaf = requestAnimationFrame(() => {
+        sectorMapAtcSectorDeleteHoverRaf = null;
+        if (sectorMapAtcSectorDeleteActive) {
+            try { drawCanvas(); } catch (err) {}
+        }
+    });
+}
+
+function onSectorMapAtcSectorDeleteKeydown(e) {
+    if (!sectorMapAtcSectorDeleteActive) return;
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        endSectorMapAtcSectorDeleteMode();
+    }
+}
+
+function onEditSectorContextMenuWhileAtcSectorDeleteMode(e) {
+    if (!sectorMapAtcSectorDeleteActive) return;
+    e.preventDefault();
+    e.stopPropagation();
+    endSectorMapAtcSectorDeleteMode();
+}
+
+function startSectorMapAtcSectorDeleteMode() {
+    hideSectorMapContextMenu();
+    if (!currentSectorId) {
+        alert('Please select an airspace first');
+        return;
+    }
+    const hasDrawable = atcSectors.some(s => s && s.boundary && s.boundary.points && s.boundary.points.length >= 2);
+    if (!hasDrawable) {
+        alert('No ATC sectors to delete on the map.');
+        return;
+    }
+    try { endSectorMapAddAtcSectorMode(); } catch (eAtc) {}
+    try { endSectorMapAtcSectorEditMode(); } catch (eAe) {}
+    try { endSectorMapAddRoutePickingMode(); } catch (eR) {}
+    try { endSectorMapRouteDeleteMode(); } catch (eRt) {}
+    try { endSectorMapRouteEditMode(); } catch (eRe) {}
+    endSectorMapWaypointPlacement();
+    endSectorMapWaypointDeleteMode();
+    endSectorMapWaypointEditMode();
+    endSectorMapAtcSectorDeleteMode();
+    sectorMapAtcSectorDeleteActive = true;
+    document.addEventListener('mousemove', onSectorMapAtcSectorDeleteDocMouseMove, true);
+    document.addEventListener('keydown', onSectorMapAtcSectorDeleteKeydown, true);
+    document.getElementById('editSectorModal')?.addEventListener('contextmenu', onEditSectorContextMenuWhileAtcSectorDeleteMode, true);
+    if (canvas) canvas.style.cursor = 'crosshair';
+    try { drawCanvas(); } catch (e) {}
+}
+
+function sectorCanvasAtcSectorDeleteMouseDownCapture(e) {
+    if (!sectorMapAtcSectorDeleteActive || e.button !== 0) return;
+    if (!document.getElementById('editSectorModal')?.classList.contains('active')) {
+        endSectorMapAtcSectorDeleteMode();
+        return;
+    }
+    const c = document.getElementById('sectorCanvas');
+    if (!c || e.target !== c) return;
+    const px = eventToSectorCanvasPixel(e);
+    if (!px) return;
+    if (sectorMapAtcSectorDeleteDisambigVisible) {
+        hideSectorMapAtcSectorDeleteDisambigPanel();
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        try { drawCanvas(); } catch (err) {}
+        return;
+    }
+    const near = findSectorMapAtcSectorIdsNearCanvasSegment(px.x, px.y, 12);
+    if (near.length === 0) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (near.length === 1) {
+        openSectorMapDeleteAtcSectorConfirmModal(near[0]);
+        return;
+    }
+    showSectorMapAtcSectorDeleteDisambigPanel(near, e.clientX, e.clientY);
 }
 
 function hideSectorMapRouteEditPickDisambigPanel() {
@@ -17562,7 +22444,7 @@ function endSectorMapRouteEditMode() {
     }
     hideSectorMapRouteEditPickDisambigPanel();
     hideSectorMapRouteEditCommitMenu();
-    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive && !sectorMapAddRoutePickingActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive) {
+    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive && !sectorMapAddRoutePickingActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive && !sectorMapAddAtcSectorActive && !sectorMapAtcSectorEditActive && !sectorMapAtcSectorDeleteActive) {
         canvas.style.cursor = '';
     }
     try { drawCanvas(); } catch (e) {}
@@ -17661,6 +22543,9 @@ function startSectorMapRouteEditMode() {
         alert('No routes to edit on the map.');
         return;
     }
+    try { endSectorMapAddAtcSectorMode(); } catch (eAtc) {}
+    try { endSectorMapAtcSectorEditMode(); } catch (eAe) {}
+    try { endSectorMapAtcSectorDeleteMode(); } catch (eAtcDel) {}
     try { endSectorMapAddRoutePickingMode(); } catch (eR) {}
     try { endSectorMapRouteDeleteMode(); } catch (eD) {}
     endSectorMapWaypointPlacement();
@@ -17817,6 +22702,9 @@ function startSectorMapAddRoutePickingMode() {
         alert('You need at least 2 waypoints to create a route');
         return;
     }
+    try { endSectorMapAddAtcSectorMode(); } catch (eAtc) {}
+    try { endSectorMapAtcSectorEditMode(); } catch (eAe) {}
+    try { endSectorMapAtcSectorDeleteMode(); } catch (eAtcDel) {}
     try { endSectorMapRouteDeleteMode(); } catch (eRt) {}
     try { endSectorMapRouteEditMode(); } catch (eRe) {}
     endSectorMapWaypointPlacement();
@@ -17911,6 +22799,9 @@ function startSectorMapWaypointEditMode() {
         alert('Please select an airspace first');
         return;
     }
+    try { endSectorMapAddAtcSectorMode(); } catch (eAtc) {}
+    try { endSectorMapAtcSectorEditMode(); } catch (eAe) {}
+    try { endSectorMapAtcSectorDeleteMode(); } catch (eAtcDel) {}
     try { endSectorMapAddRoutePickingMode(); } catch (eR) {}
     try { endSectorMapRouteDeleteMode(); } catch (eRt) {}
     try { endSectorMapRouteEditMode(); } catch (eRe) {}
@@ -17985,6 +22876,193 @@ function onEditSectorContextMenuWhileWaypointPlacementMode(e) {
     endSectorMapWaypointPlacement();
 }
 
+function endSectorMapAddAtcSectorMode() {
+    sectorMapAddAtcSectorActive = false;
+    sectorMapAddAtcSectorSelection = [];
+    sectorMapAddAtcSectorHoverWaypointId = null;
+    sectorMapAddAtcSectorHoverAtcKey = null;
+    sectorMapAddAtcSectorHoverFreeUid = null;
+    sectorMapAddAtcSectorFreeSeq = 0;
+    if (sectorMapAddAtcSectorHoverRaf != null) {
+        cancelAnimationFrame(sectorMapAddAtcSectorHoverRaf);
+        sectorMapAddAtcSectorHoverRaf = null;
+    }
+    document.removeEventListener('mousemove', onSectorMapAddAtcSectorDocMouseMove, true);
+    document.removeEventListener('keydown', onSectorMapAddAtcSectorKeydown, true);
+    document.getElementById('editSectorModal')?.removeEventListener('contextmenu', onEditSectorContextMenuWhileAddAtcSectorMode, true);
+    const hint = document.getElementById('sectorMapPlacementHint');
+    if (hint) {
+        hint.style.display = 'none';
+        hint.textContent = '';
+    }
+    if (canvas && !sectorMapWaypointPlacementActive && !sectorMapWaypointDeleteActive && !sectorMapWaypointEditActive &&
+        !sectorMapAddRoutePickingActive && !sectorMapRouteDeleteActive && !sectorMapRouteEditActive && !sectorMapAtcSectorEditActive && !sectorMapAtcSectorDeleteActive) {
+        canvas.style.cursor = '';
+    }
+    try { drawCanvas(); } catch (e) {}
+}
+
+function openAtcSectorsModalWithBoundaryText(boundaryText) {
+    if (!currentSectorId) return;
+    clearAtcSectorForm();
+    const ta = document.getElementById('atcBoundaryText');
+    if (ta) ta.value = (boundaryText || '').trim();
+    const title = document.getElementById('atcSectorsModalTitle');
+    if (title) title.textContent = 'Add ATC Sector';
+    renderAtcSectorsExistingInModal();
+    openModal('atcSectorsModal');
+    setTimeout(() => document.getElementById('atcSectorNameInput')?.focus(), 100);
+}
+
+function startSectorMapAddAtcSectorMode() {
+    hideSectorMapContextMenu();
+    if (!currentSectorId) {
+        alert('Please select an airspace first');
+        return;
+    }
+    try { endSectorMapWaypointPlacement(); } catch (e) {}
+    try { endSectorMapWaypointDeleteMode(); } catch (eD) {}
+    try { endSectorMapWaypointEditMode(); } catch (eE) {}
+    try { endSectorMapAddRoutePickingMode(); } catch (eR) {}
+    try { endSectorMapRouteDeleteMode(); } catch (eRt) {}
+    try { endSectorMapAtcSectorDeleteMode(); } catch (eAtcDel) {}
+    try { endSectorMapRouteEditMode(); } catch (eRe) {}
+    try { endSectorMapAtcSectorEditMode(); } catch (eAe) {}
+    endSectorMapAddAtcSectorMode();
+    sectorMapAddAtcSectorActive = true;
+    sectorMapAddAtcSectorSelection = [];
+    sectorMapAddAtcSectorFreeSeq = 0;
+    document.addEventListener('mousemove', onSectorMapAddAtcSectorDocMouseMove, true);
+    document.addEventListener('keydown', onSectorMapAddAtcSectorKeydown, true);
+    document.getElementById('editSectorModal')?.addEventListener('contextmenu', onEditSectorContextMenuWhileAddAtcSectorMode, true);
+    if (canvas) canvas.style.cursor = 'crosshair';
+    try { drawCanvas(); } catch (e2) {}
+}
+
+function onSectorMapAddAtcSectorKeydown(e) {
+    if (!sectorMapAddAtcSectorActive) return;
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        endSectorMapAddAtcSectorMode();
+    }
+}
+
+function onEditSectorContextMenuWhileAddAtcSectorMode(e) {
+    if (!sectorMapAddAtcSectorActive) return;
+    e.preventDefault();
+    e.stopPropagation();
+    endSectorMapAddAtcSectorMode();
+}
+
+function onSectorMapAddAtcSectorDocMouseMove(e) {
+    if (!sectorMapAddAtcSectorActive || !canvas) return;
+    const px = eventToSectorCanvasPixel(e);
+    const hint = document.getElementById('sectorMapPlacementHint');
+    if (!px || !hint) return;
+    const { latitude, longitude } = canvasPixelToSectorLatLon(px.x, px.y);
+    hint.textContent = formatSectorMapAddAtcSectorHint(latitude, longitude);
+    hint.style.display = 'block';
+    hint.style.left = `${e.clientX + 14}px`;
+    hint.style.top = `${e.clientY + 14}px`;
+    canvas.style.cursor = 'crosshair';
+
+    const pick = sectorMapAddAtcSectorPickHit(px.x, px.y);
+    let nextWp = null;
+    let nextAtcKey = null;
+    let nextFree = null;
+    if (pick.hit === 'waypoint') nextWp = pick.waypoint.id;
+    else if (pick.hit === 'atcVertex') nextAtcKey = `${pick.atcId}:${pick.ptIndex}`;
+    else if (pick.hit === 'free') nextFree = pick.freeSel.uid;
+
+    if (nextWp === sectorMapAddAtcSectorHoverWaypointId && nextAtcKey === sectorMapAddAtcSectorHoverAtcKey &&
+        nextFree === sectorMapAddAtcSectorHoverFreeUid) {
+        return;
+    }
+    sectorMapAddAtcSectorHoverWaypointId = nextWp;
+    sectorMapAddAtcSectorHoverAtcKey = nextAtcKey;
+    sectorMapAddAtcSectorHoverFreeUid = nextFree;
+    if (sectorMapAddAtcSectorHoverRaf != null) return;
+    sectorMapAddAtcSectorHoverRaf = requestAnimationFrame(() => {
+        sectorMapAddAtcSectorHoverRaf = null;
+        if (sectorMapAddAtcSectorActive) {
+            try { drawCanvas(); } catch (err) {}
+        }
+    });
+}
+
+function sectorCanvasAddAtcSectorMouseDownCapture(e) {
+    if (!sectorMapAddAtcSectorActive || e.button !== 1) return;
+    if (!document.getElementById('editSectorModal')?.classList.contains('active')) {
+        endSectorMapAddAtcSectorMode();
+        return;
+    }
+    const c = document.getElementById('sectorCanvas');
+    if (!c || e.target !== c) return;
+    const px = eventToSectorCanvasPixel(e);
+    if (!px) return;
+    const pick = sectorMapAddAtcSectorPickHit(px.x, px.y);
+    const entry = selectionEntryFromAddAtcHit(pick);
+    const keyFromPick = entry ? sectorMapAddAtcSectorSelectionKey(entry) : '';
+
+    if (sectorMapAddAtcSectorSelection.length >= 3 && keyFromPick &&
+        keyFromPick === sectorMapAddAtcSectorSelectionKey(sectorMapAddAtcSectorSelection[0])) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const rows = [];
+        for (let i = 0; i < sectorMapAddAtcSectorSelection.length; i++) {
+            const row = sectorMapAddAtcSectorLatLonNameFromSelection(sectorMapAddAtcSectorSelection[i]);
+            if (row) rows.push(row);
+        }
+        if (rows.length < 3) {
+            endSectorMapAddAtcSectorMode();
+            return;
+        }
+        const first = rows[0];
+        const closeName = `${first.name}_E`;
+        rows.push({ latitude: first.latitude, longitude: first.longitude, name: closeName });
+        const boundaryText = formatBoundaryTextFromLatLonPointRows(rows);
+        endSectorMapAddAtcSectorMode();
+        openAtcSectorsModalWithBoundaryText(boundaryText);
+        return;
+    }
+
+    const idxFound = keyFromPick
+        ? sectorMapAddAtcSectorSelection.findIndex(s => sectorMapAddAtcSectorSelectionKey(s) === keyFromPick)
+        : -1;
+    if (idxFound >= 0) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        sectorMapAddAtcSectorSelection.splice(idxFound, 1);
+        try { drawCanvas(); } catch (err) {}
+        return;
+    }
+
+    if (pick.hit === 'canvas') {
+        const ll = canvasPixelToSectorLatLon(px.x, px.y);
+        if (!isFinite(ll.latitude) || !isFinite(ll.longitude)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        sectorMapAddAtcSectorFreeSeq += 1;
+        const name = `BMAP${sectorMapAddAtcSectorFreeSeq}`;
+        sectorMapAddAtcSectorSelection.push({
+            kind: 'free',
+            uid: `fr_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+            latitude: ll.latitude,
+            longitude: ll.longitude,
+            name
+        });
+        try { drawCanvas(); } catch (err) {}
+        return;
+    }
+
+    if (entry) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        sectorMapAddAtcSectorSelection.push(entry);
+        try { drawCanvas(); } catch (err) {}
+    }
+}
+
 function onSectorMapDeleteModeKeydown(e) {
     if (!sectorMapWaypointDeleteActive) return;
     if (e.key === 'Escape') {
@@ -18005,6 +23083,9 @@ function startSectorMapWaypointDeleteMode() {
         alert('Please select an airspace first');
         return;
     }
+    try { endSectorMapAddAtcSectorMode(); } catch (eAtc) {}
+    try { endSectorMapAtcSectorEditMode(); } catch (eAe) {}
+    try { endSectorMapAtcSectorDeleteMode(); } catch (eAtcDel) {}
     try { endSectorMapAddRoutePickingMode(); } catch (eR) {}
     try { endSectorMapRouteDeleteMode(); } catch (eRt) {}
     try { endSectorMapRouteEditMode(); } catch (eRe) {}
@@ -18072,6 +23153,9 @@ function startSectorMapWaypointPlacement() {
         alert('Please select an airspace first');
         return;
     }
+    try { endSectorMapAddAtcSectorMode(); } catch (eAtc) {}
+    try { endSectorMapAtcSectorEditMode(); } catch (eAe) {}
+    try { endSectorMapAtcSectorDeleteMode(); } catch (eAtcDel) {}
     try { endSectorMapAddRoutePickingMode(); } catch (eR) {}
     try { endSectorMapRouteDeleteMode(); } catch (eRt) {}
     try { endSectorMapRouteEditMode(); } catch (eRe) {}
@@ -18115,10 +23199,13 @@ function ensureSectorMapCanvasExtras() {
     const c = document.getElementById('sectorCanvas');
     if (!c || c.dataset.sectorMapExtrasBound === '1') return;
     c.dataset.sectorMapExtrasBound = '1';
+    c.addEventListener('mousedown', sectorCanvasAddAtcSectorMouseDownCapture, true);
+    c.addEventListener('mousedown', sectorCanvasAtcSectorEditMouseDownCapture, true);
     c.addEventListener('mousedown', sectorCanvasMeasurementLabelMousedownCapture, true);
     c.addEventListener('mousedown', sectorCanvasDeleteModeMouseDownCapture, true);
     c.addEventListener('mousedown', sectorCanvasEditModeMouseDownCapture, true);
     c.addEventListener('mousedown', sectorCanvasRouteDeleteMouseDownCapture, true);
+    c.addEventListener('mousedown', sectorCanvasAtcSectorDeleteMouseDownCapture, true);
     c.addEventListener('mousedown', sectorCanvasRouteEditMouseDownCapture, true);
     c.addEventListener('mouseup', sectorCanvasRouteEditMouseUpCapture, true);
     c.addEventListener('mousedown', sectorCanvasAddRoutePickingMouseDownCapture, true);
@@ -18131,7 +23218,7 @@ function ensureVisualizationCanvasContextMenu() {
     vc.dataset.sectorMapVizContextBound = '1';
     vc.addEventListener('contextmenu', function(e) {
         if (!document.getElementById('editSectorModal')?.classList.contains('active')) return;
-        if (sectorMapWaypointDeleteActive || sectorMapWaypointPlacementActive || sectorMapWaypointEditActive || sectorMapAddRoutePickingActive || sectorMapRouteDeleteActive || sectorMapRouteEditActive) return;
+        if (sectorMapWaypointDeleteActive || sectorMapWaypointPlacementActive || sectorMapWaypointEditActive || sectorMapAddRoutePickingActive || sectorMapRouteDeleteActive || sectorMapRouteEditActive || sectorMapAddAtcSectorActive || sectorMapAtcSectorEditActive || sectorMapAtcSectorDeleteActive) return;
         e.preventDefault();
         hideSectorMapContextMenu();
         showSectorMapContextMenu(e.clientX, e.clientY);
@@ -18301,7 +23388,9 @@ function loadSectorData(sectorId) {
         try { clearSectorMapMeasurements(); } catch (eClr) {}
         try { endSectorMapAddRoutePickingMode(); } catch (ePick) {}
         try { endSectorMapRouteDeleteMode(); } catch (eRt) {}
+        try { endSectorMapAtcSectorDeleteMode(); } catch (eAtcDel) {}
         try { endSectorMapRouteEditMode(); } catch (eRe) {}
+        try { clearSectorMapSessionBackground(); } catch (eBg) {}
         
         document.getElementById('editSectorTitle').textContent = `Edit Airspace: ${sector.name}`;
         
@@ -18852,12 +23941,16 @@ function openAtcSectorsModal() {
         alert('Please select an airspace first');
         return;
     }
+    try { endSectorMapAddAtcSectorMode(); } catch (eAtc) {}
+    try { endSectorMapAtcSectorEditMode(); } catch (eAe) {}
     clearAtcSectorForm();
     renderAtcSectorsExistingInModal();
     openModal('atcSectorsModal');
 }
 
 function openAtcSectorsModalForEdit(atcSectorId) {
+    try { endSectorMapAddAtcSectorMode(); } catch (eAtc) {}
+    try { endSectorMapAtcSectorEditMode(); } catch (eAe) {}
     const s = atcSectors.find(x => x && x.id === atcSectorId);
     if (!s) return;
     const eid = document.getElementById('atcSectorEditingId');
@@ -19736,6 +24829,7 @@ document.addEventListener('DOMContentLoaded', async function() {
     await Promise.all([
         loadSectorsFromServer(),
         loadExercisesFromServer(),
+        loadFlowsLibraryFromServer(),
         loadAircraftDbOverridesFromServer(),
         loadTurnRateBandsFromServer()
     ]);
@@ -19753,11 +24847,8 @@ document.addEventListener('DOMContentLoaded', async function() {
     const startSimulationBtn = document.getElementById('startSimulationBtn');
     const userManualDemoBtn = document.getElementById('userManualDemoBtn');
 
-    // Modal references
-    const settingsModal = document.getElementById('settingsModal');
+    // Modal references (backdrop-close list below; several modals omit backdrop dismiss — see comment there)
     const selectExerciseModal = document.getElementById('selectExerciseModal');
-    const createExercisePopup = document.getElementById('createExercisePopup');
-    const createSectorPopup = document.getElementById('createSectorPopup');
 
     // Start Simulation button handler - opens exercise selection
     if (startSimulationBtn) {
@@ -19786,21 +24877,9 @@ document.addEventListener('DOMContentLoaded', async function() {
     });
 
 
-    // Settings password constant
-    const SETTINGS_PASSWORD = 'Alexia2014';
-
-    // Settings button handler - show password modal first
     if (settingsBtn) {
         settingsBtn.addEventListener('click', function() {
-            // Clear password field and error
-            const passwordInput = document.getElementById('settingsPassword');
-            passwordInput.value = '';
-            document.getElementById('passwordError').style.display = 'none';
-            openModal('settingsPasswordModal');
-            // Focus password field after modal opens
-            setTimeout(() => {
-                passwordInput.focus();
-            }, 100);
+            openModal('settingsModal');
         });
     }
 
@@ -19811,31 +24890,8 @@ document.addEventListener('DOMContentLoaded', async function() {
         });
     }
 
-    // Settings password form handler
-    document.getElementById('settingsPasswordForm')?.addEventListener('submit', function(e) {
-        e.preventDefault();
-        
-        const enteredPassword = document.getElementById('settingsPassword').value;
-        const errorDiv = document.getElementById('passwordError');
-        
-        if (enteredPassword === SETTINGS_PASSWORD) {
-            // Correct password - close password modal and open settings
-            closeModal('settingsPasswordModal');
-            openModal('settingsModal');
-            errorDiv.style.display = 'none';
-        } else {
-            // Incorrect password - show error
-            errorDiv.style.display = 'block';
-            document.getElementById('settingsPassword').value = '';
-            document.getElementById('settingsPassword').focus();
-        }
-    });
-
-
     // Close modal handlers
     document.getElementById('closeSettingsBtn')?.addEventListener('click', () => closeModal('settingsModal'));
-    document.getElementById('closeSettingsPasswordBtn')?.addEventListener('click', () => closeModal('settingsPasswordModal'));
-    document.getElementById('cancelSettingsPasswordBtn')?.addEventListener('click', () => closeModal('settingsPasswordModal'));
     document.getElementById('closeSelectExerciseBtn')?.addEventListener('click', () => closeModal('selectExerciseModal'));
     document.getElementById('closeRunTypeBtn')?.addEventListener('click', () => closeModal('runTypeModal'));
     document.getElementById('closeCreateExerciseBtn')?.addEventListener('click', () => closeModal('createExercisePopup'));
@@ -19856,7 +24912,10 @@ document.addEventListener('DOMContentLoaded', async function() {
         closeModal('editSectorModal');
         editSectorBaselineJson = null;
     });
-    document.getElementById('closeEditExerciseBtn')?.addEventListener('click', () => closeModal('editExerciseModal'));
+    document.getElementById('closeEditExerciseBtn')?.addEventListener('click', () => {
+        exitEditExerciseCreateFlowsView();
+        closeModal('editExerciseModal');
+    });
     document.getElementById('closeAddFlightBtn')?.addEventListener('click', () => closeModal('addFlightModal'));
     document.getElementById('closeAddMultipleFlightsBtn')?.addEventListener('click', () => closeModal('addMultipleFlightsModal'));
     document.getElementById('closeEditAircraftDbBtn')?.addEventListener('click', () => closeModal('editAircraftDbModal'));
@@ -20031,17 +25090,10 @@ document.addEventListener('DOMContentLoaded', async function() {
     });
 
     // Close modals when clicking outside
-    const settingsPasswordModal = document.getElementById('settingsPasswordModal');
-    const deleteExercisesModal = document.getElementById('deleteExercisesModal');
-    const deleteSectorsModal = document.getElementById('deleteSectorsModal');
-    const editExerciseModal = document.getElementById('editExerciseModal');
-    const editAircraftDbModal = document.getElementById('editAircraftDbModal');
     const verticalLimitsModal = document.getElementById('verticalLimitsModal');
     const airportsModal = document.getElementById('airportsModal');
     const addRunwayModal = document.getElementById('addRunwayModal');
     const addApproachModal = document.getElementById('addApproachModal');
-    const addFlightModal = document.getElementById('addFlightModal');
-    const addMultipleFlightsModal = document.getElementById('addMultipleFlightsModal');
     const addWaypointModal = document.getElementById('addWaypointModal');
     const addRouteModal = document.getElementById('addRouteModal');
     const addMultipleWaypointsModal = document.getElementById('addMultipleWaypointsModal');
@@ -20060,9 +25112,17 @@ document.addEventListener('DOMContentLoaded', async function() {
     const stcaParametersModal = document.getElementById('stcaParametersModal');
     const flightStatusColorsModal = document.getElementById('flightStatusColorsModal');
     const runTypeModal = document.getElementById('runTypeModal');
+    const sectorMapBackgroundModal = document.getElementById('sectorMapBackgroundModal');
+    const sectorMapBackgroundPickEditModal = document.getElementById('sectorMapBackgroundPickEditModal');
+    const sectorMapBackgroundPickDeleteModal = document.getElementById('sectorMapBackgroundPickDeleteModal');
+    const sectorMapBackgroundConfirmDeleteOneModal = document.getElementById('sectorMapBackgroundConfirmDeleteOneModal');
+    const sectorMapBackgroundConfirmDeleteAllModal = document.getElementById('sectorMapBackgroundConfirmDeleteAllModal');
     // Click outside to close (exclude simulationModal so running simulation does not close on backdrop click)
     // editSectorModal excluded: close only via X (with unsaved prompt when dirty)
-    const modalsWithBackdropClose = [settingsModal, settingsPasswordModal, selectExerciseModal, createExercisePopup, createSectorPopup, deleteExercisesModal, deleteSectorsModal, editExerciseModal, editAircraftDbModal, verticalLimitsModal, airportsModal, addRunwayModal, addApproachModal, addFlightModal, addMultipleFlightsModal, addWaypointModal, addRouteModal, addMultipleWaypointsModal, addMultipleRoutesModal, atcSectorsModal, duplicateAirspaceModal, joinSessionAssignModal, simulationSettingsModal, simulationDebugLogModal, stopSimulationConfirmModal, simulationLabelEditorModal, simulationLabelAuthModal, loadSimSettingsPresetsModal, saveSimSettingsPresetModal, stcaParametersModal, flightStatusColorsModal, runTypeModal];
+    // No backdrop dismiss: settingsModal, createExercisePopup, editExerciseModal, createSectorPopup,
+    // deleteExercisesModal, deleteSectorsModal, editAircraftDbModal, addFlightModal, addMultipleFlightsModal
+    // (close via X / Cancel / actions only)
+    const modalsWithBackdropClose = [selectExerciseModal, verticalLimitsModal, airportsModal, addRunwayModal, addApproachModal, addWaypointModal, addRouteModal, addMultipleWaypointsModal, addMultipleRoutesModal, atcSectorsModal, duplicateAirspaceModal, joinSessionAssignModal, simulationSettingsModal, simulationDebugLogModal, stopSimulationConfirmModal, simulationLabelEditorModal, simulationLabelAuthModal, loadSimSettingsPresetsModal, saveSimSettingsPresetModal, stcaParametersModal, flightStatusColorsModal, runTypeModal, sectorMapBackgroundPickEditModal, sectorMapBackgroundPickDeleteModal, sectorMapBackgroundConfirmDeleteOneModal, sectorMapBackgroundConfirmDeleteAllModal, sectorMapBackgroundModal];
     modalsWithBackdropClose.forEach(modal => {
         if (modal) {
             modal.addEventListener('click', function(e) {
@@ -20231,7 +25291,12 @@ document.addEventListener('DOMContentLoaded', async function() {
         currentEditingSectorId = sectorId || null;
         currentEditingExerciseId = null;
         currentEditingFlights = [];
+        currentEditingFlows = [];
         currentEditingSector = null;
+        exercisePreviewLabelOffsetsByAircraftId = {};
+        exercisePreviewLabelZOrder = [];
+        exercisePreviewTracksCache = { sig: '', tracks: null };
+        exitEditExerciseCreateFlowsView();
         setEditExerciseButtonsEnabled(false);
         populateEditExerciseSelect(sectorId);
         renderExerciseFlightsList();
@@ -20245,6 +25310,31 @@ document.addEventListener('DOMContentLoaded', async function() {
         loadExerciseForEditing(exId);
     });
 
+    document.getElementById('exerciseFlightsSectionToggle')?.addEventListener('click', function() {
+        const section = document.getElementById('exerciseFlightsSection');
+        if (!section) return;
+        const nextCollapsed = !section.classList.contains('exercise-flights-section--collapsed');
+        section.classList.toggle('exercise-flights-section--collapsed', nextCollapsed);
+        this.setAttribute('aria-expanded', nextCollapsed ? 'false' : 'true');
+    });
+
+    document.getElementById('exerciseFlightsAllListedLink')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        openExerciseFlightsListTextModal();
+    });
+    document.getElementById('exerciseFlightsExportBtn')?.addEventListener('click', () => exportExerciseFlightsToCsv());
+    document.getElementById('exerciseFlightsListTextCopyBtn')?.addEventListener('click', () => copyExerciseFlightsListTextToClipboard());
+    document.getElementById('exerciseFlightsListTextCloseBtn')?.addEventListener('click', () => closeModal('exerciseFlightsListTextModal'));
+    document.getElementById('closeExerciseFlightsListTextBtn')?.addEventListener('click', () => closeModal('exerciseFlightsListTextModal'));
+
+    document.getElementById('exercisePreviewTimeSlider')?.addEventListener('input', function() {
+        const clock = document.getElementById('exercisePreviewTimeClock');
+        const label = formatPreviewClockMMSS(this.value);
+        if (clock) clock.textContent = label;
+        this.setAttribute('aria-valuetext', label);
+        try { drawExerciseEditorCanvas(); } catch (e) {}
+    });
+
     // Edit Exercise - buttons
     document.getElementById('addFlightBtn')?.addEventListener('click', function() {
         openAddFlightModal(null);
@@ -20255,6 +25345,118 @@ document.addEventListener('DOMContentLoaded', async function() {
         openModal('addMultipleFlightsModal');
     });
 
+    document.getElementById('exerciseCreateFlowsBtn')?.addEventListener('click', function() {
+        if (!currentEditingExerciseId) return;
+        alert('Disabled during DEMO');
+    });
+
+    document.getElementById('editExerciseCreateFlowsCloseBtn')?.addEventListener('click', () => exitEditExerciseCreateFlowsView());
+
+    document.getElementById('editExerciseAddFlowBtn')?.addEventListener('click', () => {
+        if (!currentEditingExerciseId) return;
+        toggleAddFlowPickMode();
+    });
+
+    document.getElementById('editExerciseSaveFlowsBtn')?.addEventListener('click', () => {
+        if (!currentEditingExerciseId) return;
+        openSaveFlowsPackageModal();
+    });
+    document.getElementById('saveFlowsPackageConfirmBtn')?.addEventListener('click', () => confirmSaveFlowsPackage());
+    document.getElementById('saveFlowsPackageCancelBtn')?.addEventListener('click', () => closeModal('saveFlowsPackageModal'));
+    document.getElementById('closeSaveFlowsPackageBtn')?.addEventListener('click', () => closeModal('saveFlowsPackageModal'));
+
+    document.getElementById('addFlowDetailsConfirmBtn')?.addEventListener('click', () => confirmAddFlowFromDetailsModal());
+    document.getElementById('addFlowDetailsRepositionBtn')?.addEventListener('click', () => startFlowRepositionFromEditModal());
+    document.getElementById('addFlowDetailsCancelBtn')?.addEventListener('click', () => {
+        closeAddFlowDetailsModalOnly();
+        cancelAddFlowPickMode();
+    });
+    document.getElementById('closeAddFlowDetailsBtn')?.addEventListener('click', () => {
+        closeAddFlowDetailsModalOnly();
+        cancelAddFlowPickMode();
+    });
+
+    document.getElementById('exerciseFlowsListContainer')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-flow-action]');
+        if (!btn || !currentEditingExerciseId) return;
+        const flowId = btn.dataset.flowId;
+        const action = btn.dataset.flowAction;
+        if (!flowId || !action) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (action === 'details') openFlowDetailsReadModal(flowId);
+        else if (action === 'edit') openFlowDetailsModalForEdit(flowId);
+        else if (action === 'delete') openDeleteFlowConfirm(flowId);
+    });
+
+    document.getElementById('deleteFlowConfirmOkBtn')?.addEventListener('click', () => confirmDeleteFlow());
+    document.getElementById('deleteFlowConfirmCancelBtn')?.addEventListener('click', () => {
+        deleteFlowPendingId = null;
+        closeModal('deleteFlowConfirmModal');
+    });
+    document.getElementById('closeDeleteFlowConfirmBtn')?.addEventListener('click', () => {
+        deleteFlowPendingId = null;
+        closeModal('deleteFlowConfirmModal');
+    });
+
+    document.getElementById('flowDetailsReadCloseBtn')?.addEventListener('click', () => {
+        flowDetailsReadModalFlowId = null;
+        closeModal('flowDetailsReadModal');
+    });
+    document.getElementById('closeFlowDetailsReadBtn')?.addEventListener('click', () => {
+        flowDetailsReadModalFlowId = null;
+        closeModal('flowDetailsReadModal');
+    });
+
+    document.getElementById('flowDetailsCreateSubFlowBtn')?.addEventListener('click', () => openCreateSubFlowModal());
+    document.getElementById('flowDetailsSubFlowsList')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('.subflow-action-btn');
+        if (!btn || !flowDetailsReadModalFlowId) return;
+        const subId = btn.dataset.subflowId;
+        const action = btn.dataset.subflowAction;
+        if (!subId || !action) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (action === 'edit') openEditSubFlowModal(subId);
+        else if (action === 'delete') openDeleteSubFlowConfirm(subId);
+    });
+    document.getElementById('subFlowPickRouteOnMapBtn')?.addEventListener('click', () => startSubFlowRoutePickOnMap());
+    document.getElementById('createSubFlowAddBtn')?.addEventListener('click', () => confirmCreateSubFlow());
+    document.getElementById('createSubFlowCancelBtn')?.addEventListener('click', () => {
+        clearSubFlowFormValidation();
+        resetCreateSubFlowModalMode();
+        closeModal('createSubFlowModal');
+    });
+    document.getElementById('closeCreateSubFlowBtn')?.addEventListener('click', () => {
+        clearSubFlowFormValidation();
+        resetCreateSubFlowModalMode();
+        closeModal('createSubFlowModal');
+    });
+    SUBFLOW_VALIDATED_INPUT_IDS.forEach(id => {
+        document.getElementById(id)?.addEventListener('input', () => {
+            document.getElementById(id)?.classList.remove('form-input--invalid');
+        });
+    });
+    document.getElementById('createSubFlowForm')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        confirmCreateSubFlow();
+    });
+
+    document.getElementById('deleteSubFlowConfirmOkBtn')?.addEventListener('click', () => confirmDeleteSubFlow());
+    document.getElementById('deleteSubFlowConfirmCancelBtn')?.addEventListener('click', () => {
+        deleteSubFlowPendingId = null;
+        closeModal('deleteSubFlowConfirmModal');
+    });
+    document.getElementById('closeDeleteSubFlowConfirmBtn')?.addEventListener('click', () => {
+        deleteSubFlowPendingId = null;
+        closeModal('deleteSubFlowConfirmModal');
+    });
+
+    document.getElementById('exerciseLoadFlowsBtn')?.addEventListener('click', function() {
+        if (!currentEditingExerciseId) return;
+        alert('Disabled during DEMO');
+    });
+
     document.getElementById('saveExerciseBtn')?.addEventListener('click', function() {
         saveCurrentExercise();
     });
@@ -20262,6 +25464,26 @@ document.addEventListener('DOMContentLoaded', async function() {
     // Add Flight form
     setupAircraftTypeAutocomplete();
     setupRouteAutocomplete();
+
+    document.getElementById('addFlightPickRouteOnMapBtn')?.addEventListener('click', () => startAddFlightRoutePickOnMap());
+    document.getElementById('addFlightRoutePickCancelBtn')?.addEventListener('click', () => cancelAddFlightRoutePickMode());
+    document.getElementById('addFlightRoutePickMenuUseRoute')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        finishAddFlightRoutePickUseRoute();
+    });
+    document.getElementById('addFlightRoutePickMenuContinue')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        hideAddFlightRoutePickContextMenu();
+    });
+    document.addEventListener('mousedown', (e) => {
+        if (!addFlightRoutePickActive) return;
+        const m = document.getElementById('addFlightRoutePickContextMenu');
+        if (!m || m.style.display === 'none') return;
+        if (m.contains(e.target)) return;
+        hideAddFlightRoutePickContextMenu();
+    }, true);
 
     document.getElementById('addFlightForm')?.addEventListener('submit', function(e) {
         e.preventDefault();
@@ -20421,6 +25643,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         if (routeSearch) routeSearch.value = '';
         
         if (sectorId) {
+            try { endSectorMapAtcSectorEditMode(); } catch (eAe) {}
             loadSectorData(sectorId);
         } else {
             waypoints = [];
@@ -20447,6 +25670,8 @@ document.addEventListener('DOMContentLoaded', async function() {
         try { endSectorMapWaypointPlacement(); } catch (e) {}
         try { endSectorMapWaypointDeleteMode(); } catch (e2) {}
         try { endSectorMapWaypointEditMode(); } catch (e3) {}
+        try { endSectorMapAddAtcSectorMode(); } catch (eAtc) {}
+        try { endSectorMapAtcSectorEditMode(); } catch (eAe) {}
         hideSectorMapContextMenu();
 
         // Reset form and clear editing flag
@@ -20479,6 +25704,155 @@ document.addEventListener('DOMContentLoaded', async function() {
     document.getElementById('sectorMapContextEditRouteBtn')?.addEventListener('click', function(e) {
         e.stopPropagation();
         startSectorMapRouteEditMode();
+    });
+    document.getElementById('sectorMapContextAddAtcSectorBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        startSectorMapAddAtcSectorMode();
+    });
+    document.getElementById('sectorMapContextDeleteAtcSectorBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        startSectorMapAtcSectorDeleteMode();
+    });
+    document.getElementById('sectorMapContextEditAtcSectorsBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        startSectorMapAtcSectorEditMode();
+    });
+    document.getElementById('sectorMapContextAddBackgroundBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        openSectorMapBackgroundWizard();
+    });
+    document.getElementById('sectorMapContextDeleteBackgroundBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        openSectorMapBackgroundDeletePicker();
+    });
+    document.getElementById('sectorMapContextEditBackgroundBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        openSectorMapBackgroundEditPicker();
+    });
+
+    const sectorMapBackgroundFileInput = document.getElementById('sectorMapBackgroundFileInput');
+    const sectorMapBackgroundCalibImg = document.getElementById('sectorMapBackgroundCalibImg');
+    if (sectorMapBackgroundFileInput) {
+        sectorMapBackgroundFileInput.addEventListener('change', function() {
+            const f = this.files && this.files[0];
+            if (!f) return;
+            if (!/^image\//.test(f.type)) {
+                alert('Please choose an image file (e.g. JPG or PNG).');
+                this.value = '';
+                return;
+            }
+            if (sectorMapBackgroundWizardObjectUrl) {
+                const orig = sectorMapBackgroundWizardEditOriginalBlobUrl;
+                const cur = sectorMapBackgroundWizardObjectUrl;
+                if (!orig || cur !== orig) {
+                    try { URL.revokeObjectURL(cur); } catch (err) {}
+                }
+            }
+            sectorMapBackgroundWizardObjectUrl = URL.createObjectURL(f);
+            sectorMapBackgroundWizardChosenFileName = f.name || null;
+            sectorMapBackgroundWizardStep = 'idle';
+            const panel = document.getElementById('sectorMapBackgroundCalibPanel');
+            const m1 = document.getElementById('sectorMapBgMarker1');
+            const m2 = document.getElementById('sectorMapBgMarker2');
+            if (m1) m1.style.display = 'none';
+            if (m2) m2.style.display = 'none';
+            ['sectorMapBackgroundCoordBlock1', 'sectorMapBackgroundCoordBlock2'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.style.display = 'none';
+            });
+            ['sectorMapBgLat1', 'sectorMapBgLon1', 'sectorMapBgLat2', 'sectorMapBgLon2', 'sectorMapBgExistingWp1', 'sectorMapBgExistingWp2'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.value = '';
+            });
+            const addBtn = document.getElementById('sectorMapBackgroundAddToMapBtn');
+            if (addBtn) addBtn.disabled = true;
+            sectorMapBackgroundResetPreviewPanZoom();
+            if (sectorMapBackgroundCalibImg) {
+                sectorMapBackgroundCalibImg.onload = function() {
+                    if (panel) panel.style.display = 'block';
+                    sectorMapBackgroundWizardStep = 'pick1';
+                    sectorMapBackgroundResetPreviewPanZoom();
+                    ensureSectorMapBackgroundPanZoomListeners();
+                    requestAnimationFrame(function() {
+                        sectorMapBackgroundRefreshCalibMarkers();
+                    });
+                    const hint = document.getElementById('sectorMapBackgroundCalibHint');
+                    if (hint) {
+                        hint.textContent = 'Step 1: Click the first reference point on the image. Then enter latitude (DDMMSS + N/S) and longitude (DDDMMSS + E/W), e.g. 232545N and 0754255E.';
+                    }
+                };
+                sectorMapBackgroundCalibImg.src = sectorMapBackgroundWizardObjectUrl;
+            }
+        });
+    }
+    ['sectorMapBgLat1', 'sectorMapBgLon1', 'sectorMapBgLat2', 'sectorMapBgLon2'].forEach(id => {
+        document.getElementById(id)?.addEventListener('input', sectorMapBackgroundWizardOnCoordInput);
+    });
+    [1, 2].forEach(function(pi) {
+        document.getElementById('sectorMapBgGetCoord' + pi)?.addEventListener('click', function() {
+            sectorMapBackgroundApplyExistingWaypoint(pi, 'user');
+        });
+        document.getElementById('sectorMapBgExistingWp' + pi)?.addEventListener('keydown', function(ev) {
+            if (ev.key === 'Enter') {
+                ev.preventDefault();
+                sectorMapBackgroundApplyExistingWaypoint(pi, 'user');
+            }
+        });
+    });
+    document.getElementById('sectorMapBackgroundAddToMapBtn')?.addEventListener('click', function() {
+        applySectorMapBackgroundToMapFromWizard();
+    });
+    document.getElementById('sectorMapBackgroundWizardCancelBtn')?.addEventListener('click', function() {
+        closeModal('sectorMapBackgroundModal');
+    });
+    document.getElementById('closeSectorMapBackgroundModalBtn')?.addEventListener('click', function() {
+        closeModal('sectorMapBackgroundModal');
+    });
+    document.getElementById('closeSectorMapBackgroundPickEditModalBtn')?.addEventListener('click', function() {
+        closeModal('sectorMapBackgroundPickEditModal');
+    });
+    document.getElementById('sectorMapBackgroundPickEditCancelBtn')?.addEventListener('click', function() {
+        closeModal('sectorMapBackgroundPickEditModal');
+    });
+    document.getElementById('closeSectorMapBackgroundPickDeleteModalBtn')?.addEventListener('click', function() {
+        closeModal('sectorMapBackgroundPickDeleteModal');
+    });
+    document.getElementById('sectorMapBackgroundPickDeleteCancelBtn')?.addEventListener('click', function() {
+        closeModal('sectorMapBackgroundPickDeleteModal');
+    });
+    document.getElementById('sectorMapBackgroundPickDeleteDeleteAllBtn')?.addEventListener('click', function() {
+        openSectorMapBackgroundConfirmDeleteAllFromPicker();
+    });
+    document.getElementById('closeSectorMapBackgroundConfirmDeleteOneModalBtn')?.addEventListener('click', function() {
+        closeModal('sectorMapBackgroundConfirmDeleteOneModal');
+    });
+    document.getElementById('sectorMapBackgroundConfirmDeleteOneCancelBtn')?.addEventListener('click', function() {
+        closeModal('sectorMapBackgroundConfirmDeleteOneModal');
+    });
+    document.getElementById('sectorMapBackgroundConfirmDeleteOneBtn')?.addEventListener('click', function() {
+        if (pendingDeleteBackgroundIndex == null) return;
+        const idx = pendingDeleteBackgroundIndex;
+        sectorMapBackgroundRemoveLayerAt(idx);
+        closeModal('sectorMapBackgroundConfirmDeleteOneModal');
+    });
+    document.getElementById('closeSectorMapBackgroundConfirmDeleteAllModalBtn')?.addEventListener('click', function() {
+        closeModal('sectorMapBackgroundConfirmDeleteAllModal');
+    });
+    document.getElementById('sectorMapBackgroundConfirmDeleteAllCancelBtn')?.addEventListener('click', function() {
+        closeModal('sectorMapBackgroundConfirmDeleteAllModal');
+    });
+    document.getElementById('sectorMapBackgroundConfirmDeleteAllBtn')?.addEventListener('click', function() {
+        clearSectorMapSessionBackground();
+        closeModal('sectorMapBackgroundConfirmDeleteAllModal');
+    });
+
+    document.getElementById('sectorMapAtcSectorEditSaveBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        applySectorMapAtcSectorEditSave();
+    });
+    document.getElementById('sectorMapAtcSectorEditCancelBtn')?.addEventListener('click', function(e) {
+        e.stopPropagation();
+        cancelSectorMapAtcSectorEditDraft();
     });
     document.getElementById('sectorMapRouteEditSaveBtn')?.addEventListener('click', function(e) {
         e.stopPropagation();
@@ -20530,6 +25904,18 @@ document.addEventListener('DOMContentLoaded', async function() {
         endSectorMapRouteDeleteMode();
     });
 
+    document.getElementById('deleteAtcSectorConfirmDeleteBtn')?.addEventListener('click', function() {
+        const id = pendingDeleteAtcSectorId;
+        if (id != null) deleteAtcSectorById(id);
+        endSectorMapAtcSectorDeleteMode();
+    });
+    document.getElementById('deleteAtcSectorConfirmCancelBtn')?.addEventListener('click', function() {
+        endSectorMapAtcSectorDeleteMode();
+    });
+    document.getElementById('closeDeleteAtcSectorConfirmBtn')?.addEventListener('click', function() {
+        endSectorMapAtcSectorDeleteMode();
+    });
+
     document.addEventListener('click', function(e) {
         const menu = document.getElementById('sectorMapContextMenu');
         if (menu && menu.style.display !== 'none' && !menu.contains(e.target)) {
@@ -20544,6 +25930,11 @@ document.addEventListener('DOMContentLoaded', async function() {
             hideSectorMapRouteDeleteDisambigPanel();
             try { drawCanvas(); } catch (eD) {}
         }
+        const atcDelDisambig = document.getElementById('sectorMapDeleteAtcSectorDisambigPanel');
+        if (atcDelDisambig && atcDelDisambig.style.display !== 'none' && sectorMapAtcSectorDeleteDisambigVisible && !atcDelDisambig.contains(e.target)) {
+            hideSectorMapAtcSectorDeleteDisambigPanel();
+            try { drawCanvas(); } catch (eAtcDelD) {}
+        }
         const routeEditPickDisambig = document.getElementById('sectorMapEditRouteDisambigPanel');
         if (routeEditPickDisambig && routeEditPickDisambig.style.display !== 'none' && sectorMapRouteEditPickDisambigVisible && !routeEditPickDisambig.contains(e.target)) {
             hideSectorMapRouteEditPickDisambigPanel();
@@ -20552,6 +25943,15 @@ document.addEventListener('DOMContentLoaded', async function() {
         const routeEditCommit = document.getElementById('sectorMapRouteEditCommitMenu');
         if (routeEditCommit && routeEditCommit.style.display !== 'none' && !routeEditCommit.contains(e.target)) {
             hideSectorMapRouteEditCommitMenu();
+        }
+        const atcEditPickDisambig = document.getElementById('sectorMapEditAtcSectorDisambigPanel');
+        if (atcEditPickDisambig && atcEditPickDisambig.style.display !== 'none' && sectorMapAtcSectorEditPickDisambigVisible && !atcEditPickDisambig.contains(e.target)) {
+            hideSectorMapAtcSectorEditPickDisambigPanel();
+            try { drawCanvas(); } catch (eAtcD) {}
+        }
+        const atcEditCommit = document.getElementById('sectorMapAtcSectorEditCommitMenu');
+        if (atcEditCommit && atcEditCommit.style.display !== 'none' && !atcEditCommit.contains(e.target)) {
+            hideSectorMapAtcSectorEditCommitMenu();
         }
     });
 
@@ -21277,6 +26677,14 @@ document.addEventListener('DOMContentLoaded', async function() {
         openDuplicateAirspaceModal();
     });
 
+    document.getElementById('sectorMapBackgroundsOpacitySlider')?.addEventListener('input', function() {
+        const v = Number(this.value);
+        sectorMapBackgroundsOpacity = Math.max(0, Math.min(1, (isFinite(v) ? v : 100) / 100));
+        const pct = document.getElementById('sectorMapBackgroundsOpacityValue');
+        if (pct) pct.textContent = `${Math.round(sectorMapBackgroundsOpacity * 100)}%`;
+        try { drawCanvas(); } catch (e) {}
+    });
+
     document.getElementById('duplicateAirspaceCreateBtn')?.addEventListener('click', function() {
         confirmDuplicateAirspaceCreate();
     });
@@ -21363,11 +26771,9 @@ document.addEventListener('DOMContentLoaded', async function() {
         const description = document.getElementById('exerciseDescription').value.trim();
         const difficulty = document.getElementById('exerciseDifficulty').value;
         const duration = document.getElementById('exerciseDuration').value.trim();
-        const aircraftCount = document.getElementById('exerciseAircraftCount').value ? 
-            parseInt(document.getElementById('exerciseAircraftCount').value) : null;
         
         if (!sectorId) {
-            alert('Please select a sector');
+            alert('Please select an airspace');
             return;
         }
 
@@ -21384,12 +26790,14 @@ document.addEventListener('DOMContentLoaded', async function() {
             description: description || null,
             difficulty: difficulty || null,
             duration: duration || null,
-            aircraftCount: aircraftCount || null,
+            flights: [],
             createdAt: new Date().toISOString()
         };
 
         exercises.push(newExercise);
         saveExercises(exercises);
+
+        const newId = newExercise.id;
 
         // Reset form
         document.getElementById('createExerciseForm').reset();
@@ -21406,8 +26814,8 @@ document.addEventListener('DOMContentLoaded', async function() {
                 renderExercisesForSector(sectorId);
             }
         }
-        
-        alert(`Exercise "${name}" created successfully!`);
+
+        openEditExerciseModalWithSectorAndExercise(sectorId, newId);
     });
 
     // Simulation control buttons

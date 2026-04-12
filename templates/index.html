@@ -42,31 +42,6 @@
         </footer>
     </div>
 
-    <!-- Settings Password Modal -->
-    <div id="settingsPasswordModal" class="modal">
-        <div class="modal-content modal-small">
-            <div class="modal-header">
-                <h2>Settings Access</h2>
-                <button class="modal-close" id="closeSettingsPasswordBtn">&times;</button>
-            </div>
-            <div class="modal-body">
-                <form id="settingsPasswordForm">
-                    <div class="form-group">
-                        <label for="settingsPassword">Enter Password:</label>
-                        <input type="password" id="settingsPassword" class="form-input" placeholder="Enter password" required autofocus>
-                        <div id="passwordError" class="error-message" style="display: none; color: #ff6b6b; margin-top: 0.5rem; font-size: 0.9rem;">
-                            Incorrect password. Please try again.
-                        </div>
-                    </div>
-                    <div class="form-actions">
-                        <button type="submit" class="btn btn-success">Access Settings</button>
-                        <button type="button" class="btn btn-secondary" id="cancelSettingsPasswordBtn">Cancel</button>
-                    </div>
-                </form>
-            </div>
-        </div>
-    </div>
-
     <!-- Settings Modal -->
     <div id="settingsModal" class="modal">
         <div class="modal-content">
@@ -402,10 +377,10 @@
             <div class="modal-body">
                 <form id="createExerciseForm">
                     <div class="form-group">
-                        <label for="exerciseSectorSelect">Select Sector:</label>
+                        <label for="exerciseSectorSelect">Select Airspace:</label>
                         <select id="exerciseSectorSelect" class="form-select" required>
-                            <option value="">-- Select a Sector --</option>
-                            <!-- Sectors will be dynamically added here -->
+                            <option value="">Select an Airspace</option>
+                            <!-- Airspaces (sectors) will be dynamically added here -->
                         </select>
                     </div>
                     <div class="form-group">
@@ -429,10 +404,6 @@
                     <div class="form-group">
                         <label for="exerciseDuration">Duration (optional):</label>
                         <input type="number" id="exerciseDuration" class="form-input" placeholder="Enter number of minutes (e.g., 30)" min="1">
-                    </div>
-                    <div class="form-group">
-                        <label for="exerciseAircraftCount">Aircraft Count (optional):</label>
-                        <input type="number" id="exerciseAircraftCount" class="form-input" placeholder="Number of aircraft" min="1">
                     </div>
                     <div class="form-actions">
                         <button type="submit" class="btn btn-success">Create Exercise</button>
@@ -485,33 +456,80 @@
             </div>
             <div class="edit-exercise-container">
                 <div class="exercise-sidebar">
+                    <div id="editExerciseSidebarMain" class="exercise-sidebar-panel exercise-sidebar-panel--main">
                     <div class="exercise-sidebar-section">
-                        <h3>Exercise</h3>
-                        <label class="exercise-label" for="editExerciseSectorSelect">Sector</label>
-                        <select id="editExerciseSectorSelect" class="form-select">
-                            <option value="">-- Select Sector --</option>
-                        </select>
-                        <label class="exercise-label" for="editExerciseSelect">Exercise</label>
-                        <select id="editExerciseSelect" class="form-select" disabled>
-                            <option value="">-- Select Exercise --</option>
-                        </select>
+                        <div class="exercise-select-row">
+                            <div class="exercise-select-field">
+                                <label class="exercise-label" for="editExerciseSectorSelect">Airspace</label>
+                                <select id="editExerciseSectorSelect" class="form-select">
+                                    <option value="">Select an Airspace</option>
+                                </select>
+                            </div>
+                            <div class="exercise-select-field">
+                                <label class="exercise-label" for="editExerciseSelect">Exercise</label>
+                                <select id="editExerciseSelect" class="form-select" disabled>
+                                    <option value="">-- Select Exercise --</option>
+                                </select>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="exercise-sidebar-section">
                         <div class="exercise-sidebar-actions">
-                            <button class="btn btn-primary" id="addFlightBtn" disabled>Add Flight</button>
-                            <button class="btn btn-primary" id="addMultipleFlightsBtn" disabled>Add Multiple Flights</button>
-                            <button class="btn btn-secondary" id="saveExerciseBtn" disabled>Save Exercise</button>
+                            <div class="exercise-sidebar-actions-row exercise-sidebar-actions-row--compact">
+                                <button type="button" class="btn btn-primary" id="addFlightBtn" disabled>Add Flight</button>
+                                <button type="button" class="btn btn-primary" id="addMultipleFlightsBtn" disabled>Add Multiple Flights</button>
+                            </div>
+                            <div class="exercise-sidebar-actions-row exercise-sidebar-actions-row--compact">
+                                <button type="button" class="btn btn-primary" id="exerciseCreateFlowsBtn" disabled>Create Flows</button>
+                                <button type="button" class="btn btn-primary" id="exerciseLoadFlowsBtn" disabled>Load Flows</button>
+                            </div>
+                            <button type="button" class="btn btn-secondary" id="saveExerciseBtn" disabled>Save Exercise</button>
+                            <div class="exercise-preview-time-block" id="exercisePreviewTimeBlock">
+                                <label class="exercise-preview-time-label" for="exercisePreviewTimeSlider">Preview</label>
+                                <input type="range" id="exercisePreviewTimeSlider" class="exercise-preview-time-slider" min="0" max="1" value="0" step="1" disabled aria-valuetext="00:00" />
+                                <div class="exercise-preview-clock-wrap">
+                                    <span id="exercisePreviewTimeClock" class="exercise-preview-time-clock">00:00</span>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
-                    <div class="exercise-sidebar-section exercise-flights-section">
-                        <h3>Flights</h3>
-                        <div id="exerciseFlightsContainer" class="exercise-flights-container">
+                    <div id="exerciseFlightsSection" class="exercise-sidebar-section exercise-flights-section exercise-flights-section--collapsed">
+                        <div class="exercise-flights-section-header-row">
+                            <button type="button" class="exercise-flights-section-toggle" id="exerciseFlightsSectionToggle" aria-expanded="false" aria-controls="exerciseFlightsSectionPanel">
+                                <span class="exercise-flights-section-chevron" aria-hidden="true">▼</span>
+                                <span class="exercise-flights-section-toggle-label">Flights <span id="exerciseFlightsCount" class="exercise-flights-count">(0)</span></span>
+                            </button>
+                            <div class="exercise-flights-header-actions">
+                                <button type="button" class="btn btn-secondary exercise-flights-header-btn" id="exerciseFlightsAllListedLink" disabled aria-label="Open list of all flights as copyable text">all flights listed</button>
+                                <button type="button" class="btn btn-secondary exercise-flights-header-btn" id="exerciseFlightsExportBtn" disabled aria-label="Export all flights as CSV">Export</button>
+                            </div>
+                        </div>
+                        <div id="exerciseFlightsSectionPanel" class="exercise-flights-section-body" role="region" aria-label="Flights list">
+                            <div id="exerciseFlightsContainer" class="exercise-flights-container">
                             <div class="empty-state">
                                 <div class="empty-state-icon">📭</div>
                                 <div class="empty-state-text">Select an exercise to start adding flights.</div>
                             </div>
+                        </div>
+                        </div>
+                    </div>
+                    </div>
+
+                    <div id="editExerciseSidebarCreateFlows" class="exercise-sidebar-panel exercise-sidebar-panel--create-flows" style="display: none;">
+                        <div class="exercise-create-flows-header">
+                            <h3 class="exercise-create-flows-title">Create Flows</h3>
+                            <button type="button" class="modal-close exercise-create-flows-close" id="editExerciseCreateFlowsCloseBtn" aria-label="Close Create Flows">&times;</button>
+                        </div>
+                        <div class="exercise-sidebar-section exercise-add-flow-section">
+                            <button type="button" class="btn btn-primary exercise-add-flow-btn" id="editExerciseAddFlowBtn">ADD Flow</button>
+                            <p id="editExerciseAddFlowHint" class="exercise-add-flow-hint" data-default-hint="Select a position on the map with middle-click where the flow will be located." style="display: none;">Select a position on the map with middle-click where the flow will be located.</p>
+                            <button type="button" class="btn btn-secondary exercise-save-flows-btn" id="editExerciseSaveFlowsBtn">Save Flows</button>
+                        </div>
+                        <div class="exercise-sidebar-section exercise-flows-list-section">
+                            <h4 class="exercise-flows-subheader">Existing Flows</h4>
+                            <div id="exerciseFlowsListContainer" class="exercise-flows-list"></div>
                         </div>
                     </div>
                 </div>
@@ -520,6 +538,180 @@
                     <div id="exerciseEditorCanvas" class="exercise-editor-canvas">
                         <canvas id="exerciseEditorCanvasElement"></canvas>
                     </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Add / Edit Flow details (after map pick or from Edit) -->
+    <div id="addFlowDetailsModal" class="modal">
+        <div class="modal-content modal-small">
+            <div class="modal-header">
+                <h2 id="addFlowDetailsTitle">New flow</h2>
+                <button type="button" class="modal-close" id="closeAddFlowDetailsBtn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label for="addFlowNameInput">Name</label>
+                    <input type="text" id="addFlowNameInput" class="form-input" maxlength="120" placeholder="Flow name">
+                </div>
+                <div class="form-group">
+                    <label for="addFlowColorInput">Color</label>
+                    <input type="color" id="addFlowColorInput" class="form-input form-input-color" value="#3388ff">
+                </div>
+                <div class="form-group">
+                    <label for="addFlowRadiusNmInput">Circle size (NM)</label>
+                    <input type="number" id="addFlowRadiusNmInput" class="form-input" value="5" min="0.1" max="500" step="0.1">
+                </div>
+                <div class="form-group add-flow-reposition-wrap">
+                    <button type="button" class="btn btn-secondary" id="addFlowDetailsRepositionBtn" style="display: none; width: 100%;">Reposition</button>
+                </div>
+                <div class="form-actions add-flow-details-actions">
+                    <button type="button" class="btn btn-secondary" id="addFlowDetailsCancelBtn">Cancel</button>
+                    <button type="button" class="btn btn-primary" id="addFlowDetailsConfirmBtn">Add</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Flow details (read-only + sub-flows) -->
+    <div id="flowDetailsReadModal" class="modal">
+        <div class="modal-content modal-large flow-details-read-modal-content">
+            <div class="modal-header">
+                <h2>Flow details</h2>
+                <button type="button" class="modal-close" id="closeFlowDetailsReadBtn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="flow-details-subflow-toolbar">
+                    <button type="button" class="btn btn-primary" id="flowDetailsCreateSubFlowBtn">Create Sub-Flow</button>
+                </div>
+                <h3 class="flow-details-subflows-heading">Existing Sub-Flows</h3>
+                <div id="flowDetailsSubFlowsList" class="flow-details-subflows-list"></div>
+                <div class="form-actions" style="margin-top: 1rem; justify-content: flex-end;">
+                    <button type="button" class="btn btn-primary" id="flowDetailsReadCloseBtn">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Create Sub-Flow (stacked over Flow details) -->
+    <div id="createSubFlowModal" class="modal create-sub-flow-modal">
+        <div class="modal-content modal-large">
+            <div class="modal-header">
+                <h2 id="createSubFlowModalTitle">Create Sub-Flow</h2>
+                <button type="button" class="modal-close" id="closeCreateSubFlowBtn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <form id="createSubFlowForm">
+                    <div class="form-group">
+                        <label for="subFlowNameInput">Name of sub-flow</label>
+                        <input type="text" id="subFlowNameInput" class="form-input" maxlength="120" placeholder="Sub-flow name" required>
+                    </div>
+                    <div class="form-group">
+                        <div class="add-flight-route-label-row">
+                            <label for="subFlowRouteInput">Route of sub-flow</label>
+                            <button type="button" class="btn btn-secondary add-flight-pick-route-btn" id="subFlowPickRouteOnMapBtn">Pick on Map</button>
+                        </div>
+                        <input type="text" id="subFlowRouteInput" class="form-input" placeholder="WP1 WP2 RTE1 …" autocomplete="off">
+                        <small class="hint-text">Space-separated waypoints/routes, or use Pick on Map.</small>
+                    </div>
+                    <div class="form-group">
+                        <label for="subFlowCallsignLettersInput">Callsigns to be used (letter part only, comma-separated)</label>
+                        <input type="text" id="subFlowCallsignLettersInput" class="form-input" placeholder="ETD, UAE, FAD">
+                    </div>
+                    <div class="form-group">
+                        <label for="subFlowAdepAdesPairsInput">ADEP and ADES pairs to be used</label>
+                        <textarea id="subFlowAdepAdesPairsInput" class="form-input form-textarea" rows="2" placeholder="OBBI OMDB, OTHH OBBI"></textarea>
+                        <small class="hint-text">Pairs separated by commas (space between ADEP and ADES within each pair).</small>
+                    </div>
+                    <div class="form-group">
+                        <label for="subFlowPelAlvRlvPairsInput">PEL ALV RLV pairs to be used</label>
+                        <textarea id="subFlowPelAlvRlvPairsInput" class="form-input form-textarea" rows="2" placeholder="350 330 370, 310 310 310"></textarea>
+                        <small class="hint-text">Each triplet: PEL ALV RLV. Multiple triplets separated by commas.</small>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-checkbox-row">
+                            <input type="checkbox" id="subFlowDepartureProfile" class="form-checkbox">
+                            <span>Departure</span>
+                        </label>
+                        <small class="hint-text">Tick if this sub-flow is a departure sub-flow.</small>
+                    </div>
+                    <div class="form-actions" style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end; flex-wrap: wrap;">
+                        <button type="button" class="btn btn-secondary" id="createSubFlowCancelBtn">Cancel</button>
+                        <button type="button" class="btn btn-primary" id="createSubFlowAddBtn">ADD</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Delete sub-flow confirmation -->
+    <div id="deleteSubFlowConfirmModal" class="modal delete-sub-flow-confirm-modal">
+        <div class="modal-content modal-small">
+            <div class="modal-header">
+                <h2>Delete Sub-Flow</h2>
+                <button type="button" class="modal-close" id="closeDeleteSubFlowConfirmBtn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p id="deleteSubFlowConfirmMessage" class="delete-flow-confirm-message"></p>
+                <div class="form-actions delete-flow-confirm-actions">
+                    <button type="button" class="btn btn-secondary" id="deleteSubFlowConfirmCancelBtn">Cancel</button>
+                    <button type="button" class="btn btn-danger" id="deleteSubFlowConfirmOkBtn">Delete</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- All flights as copyable text (edit exercise) -->
+    <div id="exerciseFlightsListTextModal" class="modal">
+        <div class="modal-content modal-medium">
+            <div class="modal-header">
+                <h2>All flights</h2>
+                <button type="button" class="modal-close" id="closeExerciseFlightsListTextBtn" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal-body">
+                <textarea id="exerciseFlightsListTextArea" class="form-textarea exercise-flights-list-textarea" readonly rows="18" spellcheck="false" aria-label="Flight lines, one per row"></textarea>
+            </div>
+            <div class="modal-footer exercise-flights-list-text-footer">
+                <button type="button" class="btn btn-secondary" id="exerciseFlightsListTextCopyBtn">Copy</button>
+                <button type="button" class="btn btn-primary" id="exerciseFlightsListTextCloseBtn">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Save flows package (named library entry in flows.json) -->
+    <div id="saveFlowsPackageModal" class="modal">
+        <div class="modal-content modal-small">
+            <div class="modal-header">
+                <h2>Save flows</h2>
+                <button type="button" class="modal-close" id="closeSaveFlowsPackageBtn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p class="hint-text" style="margin: 0 0 0.75rem 0;">Enter a name for this flows package. It will be stored for this airspace and can be loaded later.</p>
+                <div class="form-group">
+                    <label for="saveFlowsPackageNameInput">Flows package name</label>
+                    <input type="text" id="saveFlowsPackageNameInput" class="form-input" maxlength="200" placeholder="e.g. Morning configuration" autocomplete="off">
+                </div>
+                <div class="form-actions" style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end; flex-wrap: wrap;">
+                    <button type="button" class="btn btn-secondary" id="saveFlowsPackageCancelBtn">Cancel</button>
+                    <button type="button" class="btn btn-primary" id="saveFlowsPackageConfirmBtn">Save</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Delete flow confirmation -->
+    <div id="deleteFlowConfirmModal" class="modal">
+        <div class="modal-content modal-small">
+            <div class="modal-header">
+                <h2 id="deleteFlowConfirmTitle">Delete Flow</h2>
+                <button type="button" class="modal-close" id="closeDeleteFlowConfirmBtn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p id="deleteFlowConfirmMessage" class="delete-flow-confirm-message"></p>
+                <div class="form-actions delete-flow-confirm-actions">
+                    <button type="button" class="btn btn-secondary" id="deleteFlowConfirmCancelBtn">Cancel</button>
+                    <button type="button" class="btn btn-danger" id="deleteFlowConfirmOkBtn">Delete</button>
                 </div>
             </div>
         </div>
@@ -534,30 +726,30 @@
             </div>
             <div class="modal-body">
                 <form id="addFlightForm">
-                    <div class="form-group">
-                        <label for="flightCallsign">Callsign (no spaces)</label>
-                        <input type="text" id="flightCallsign" class="form-input" placeholder="ETD855" required>
+                    <div class="form-group add-flight-compact-block">
+                        <div class="form-row-4 add-flight-compact-row">
+                            <div>
+                                <label for="flightCallsign">Callsign (no spaces)</label>
+                                <input type="text" id="flightCallsign" class="form-input" placeholder="ETD855" required>
+                            </div>
+                            <div>
+                                <label for="flightAircraftType">Aircraft Type</label>
+                                <div class="exercise-autocomplete-group">
+                                    <input type="text" id="flightAircraftType" class="form-input" placeholder="B39M" autocomplete="off" required>
+                                    <div id="aircraftTypeSuggestions" class="autocomplete-suggestions" style="display:none;"></div>
+                                    <div id="aircraftTypeError" class="waypoint-error" style="display:none;">Select a valid aircraft type</div>
+                                </div>
+                            </div>
+                            <div>
+                                <label for="flightDeparture">ADEP</label>
+                                <input type="text" id="flightDeparture" class="form-input" placeholder="OMAA" required>
+                            </div>
+                            <div>
+                                <label for="flightDestination">ADES</label>
+                                <input type="text" id="flightDestination" class="form-input" placeholder="OERK" required>
+                            </div>
+                        </div>
                         <small class="hint-text">No spaces. Must be unique within this exercise.</small>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="flightAircraftType">Aircraft Type</label>
-                        <div class="exercise-autocomplete-group">
-                            <input type="text" id="flightAircraftType" class="form-input" placeholder="B39M" autocomplete="off" required>
-                            <div id="aircraftTypeSuggestions" class="autocomplete-suggestions" style="display:none;"></div>
-                            <div id="aircraftTypeError" class="waypoint-error" style="display:none;">Select a valid aircraft type</div>
-                        </div>
-                    </div>
-
-                    <div class="form-group form-row-2">
-                        <div>
-                            <label for="flightDeparture">ADEP (ICAO)</label>
-                            <input type="text" id="flightDeparture" class="form-input" placeholder="OMAA" required>
-                        </div>
-                        <div>
-                            <label for="flightDestination">Destination</label>
-                            <input type="text" id="flightDestination" class="form-input" placeholder="OERK" required>
-                        </div>
                     </div>
 
                     <div class="form-group">
@@ -565,36 +757,40 @@
                             <input type="checkbox" id="flightDepartureProfile" class="form-checkbox">
                             <span>Departure</span>
                         </label>
-                        <small class="hint-text">When selected: start 160 IAS, accelerate toward 240 IAS until Mode-C FL100, then toward type speed for altitude. Cancelled if you set speed manually (IAS/Mach).</small>
+                        <small class="hint-text">Note: tick ON only for departures within the Airspace</small>
                     </div>
 
                     <div class="form-group">
-                        <label for="flightRoute">Route (comma-separated)</label>
+                        <div class="add-flight-route-label-row">
+                            <label for="flightRoute">Route (space-separated)</label>
+                            <button type="button" class="btn btn-secondary add-flight-pick-route-btn" id="addFlightPickRouteOnMapBtn">Pick on Map</button>
+                        </div>
                         <div class="exercise-autocomplete-group">
-                            <input type="text" id="flightRoute" class="form-input" placeholder="OMAA-ALPOB,OBROS,233215N/0341323E" autocomplete="off" required>
+                            <input type="text" id="flightRoute" class="form-input" placeholder="WP1 WP2 RTE1 WP5 WP6 RTE2 WP9" autocomplete="off" required>
                             <div id="flightRouteSuggestions" class="autocomplete-suggestions" style="display:none;"></div>
                         </div>
-                        <small class="hint-text">Segments separated by “,”. Segment may be a sector route name, waypoint, or coordinates `DDMMSSN/DDDMMSSE`.</small>
+                        <small class="hint-text">Tokens separated by spaces (commas also accepted). Use waypoints, coordinates <code>DDMMSSN/DDDMMSSE</code>, hyphen-linked legs, or a <strong>sector route name</strong> placed between two waypoints that lie on that route (the route segment is expanded to all intermediate waypoints).</small>
                     </div>
 
-                    <div class="form-group form-row-3">
-                        <div>
-                            <label for="flightSpawnTime">Spawn time (seconds)</label>
-                            <input type="number" id="flightSpawnTime" class="form-input" min="0" placeholder="1033" required>
+                    <div class="form-group add-flight-compact-block">
+                        <div class="form-row-4 add-flight-compact-row">
+                            <div>
+                                <label for="flightSpawnTime">Spawn time (s)</label>
+                                <input type="number" id="flightSpawnTime" class="form-input" min="0" placeholder="1033" required>
+                            </div>
+                            <div>
+                                <label for="flightPEL">PEL</label>
+                                <input type="number" id="flightPEL" class="form-input" min="0" placeholder="340" required>
+                            </div>
+                            <div>
+                                <label for="flightALV">ALV</label>
+                                <input type="number" id="flightALV" class="form-input" min="0" placeholder="150" required>
+                            </div>
+                            <div>
+                                <label for="flightRLV">RLV</label>
+                                <input type="number" id="flightRLV" class="form-input" min="0" placeholder="340" required>
+                            </div>
                         </div>
-                        <div>
-                            <label for="flightPEL">PEL</label>
-                            <input type="number" id="flightPEL" class="form-input" min="0" placeholder="340" required>
-                        </div>
-                        <div>
-                            <label for="flightALV">ALV</label>
-                            <input type="number" id="flightALV" class="form-input" min="0" placeholder="150" required>
-                        </div>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="flightRLV">RLV</label>
-                        <input type="number" id="flightRLV" class="form-input" min="0" placeholder="340" required>
                     </div>
 
                     <div class="form-actions">
@@ -617,8 +813,8 @@
                 <form id="addMultipleFlightsForm">
                     <div class="form-group">
                         <label for="bulkFlightsText">Paste flight lines (one per line):</label>
-                        <textarea id="bulkFlightsText" class="form-textarea" rows="14" placeholder="ETD855 B39M OMAA OERK OMAA-ALPOB,OBROS,233215N/0341323E 1033 340 150 340"></textarea>
-                        <small class="hint-text">Format: CALLSIGN TYPE DEP DEST ROUTE SPAWN PEL ALV RLV</small>
+                        <textarea id="bulkFlightsText" class="form-textarea" rows="14" placeholder="ETD855 B39M OMAA OERK WP1 WP2 RTE1 WP5 1033 340 150 340"></textarea>
+                        <small class="hint-text">Format: CALLSIGN TYPE DEP DEST ROUTE… SPAWN PEL ALV RLV — route is space-separated tokens (may include sector routes between two of their waypoints).</small>
                     </div>
                     <div class="form-actions">
                         <button type="submit" class="btn btn-success">Import</button>
@@ -641,7 +837,7 @@
                 <div class="control-strip top-strip">
                     <div class="strip-content">
                         <select id="sectorSelectForEdit" class="form-select">
-                            <option value="">-- Select Sector to Edit --</option>
+                            <option value="">Select an Airspace</option>
                         </select>
                         <button class="btn btn-primary" id="addWaypointBtn">Add Waypoint</button>
                         <button class="btn btn-primary" id="addMultipleWaypointsBtn">Add Multiple Waypoints</button>
@@ -651,6 +847,11 @@
                         <button class="btn btn-tertiary" id="addAirportsBtn">Add Airports</button>
                         <button class="btn btn-secondary" id="saveSectorBtn">Save Airspace</button>
                         <button class="btn btn-secondary" id="duplicateAirspaceBtn">Duplicate Airspace</button>
+                        <div class="sector-map-bg-opacity-control" title="Opacity of all map backgrounds added from the context menu">
+                            <label class="sector-map-bg-opacity-label" for="sectorMapBackgroundsOpacitySlider">BG opacity</label>
+                            <input type="range" id="sectorMapBackgroundsOpacitySlider" class="sector-map-bg-opacity-slider" min="0" max="100" value="100" />
+                            <span id="sectorMapBackgroundsOpacityValue" class="sector-map-bg-opacity-value" aria-live="polite">100%</span>
+                        </div>
                         <div class="zoom-controls">
                             <button class="btn-zoom" id="zoomInBtn" title="Zoom In">+</button>
                             <button class="btn-zoom" id="zoomOutBtn" title="Zoom Out">−</button>
@@ -1992,6 +2193,175 @@
                 <button type="button" id="sectorMapContextEditRouteBtn" class="sector-map-context-menu-item sector-map-context-submenu-item">Edit Route</button>
             </div>
         </div>
+        <div class="sector-map-context-submenu-wrap">
+            <div class="sector-map-context-menu-item sector-map-context-submenu-parent" role="menuitem" aria-haspopup="true" aria-expanded="false">
+                <span>ATC Sector</span>
+                <span class="sector-map-context-submenu-arrow" aria-hidden="true">›</span>
+            </div>
+            <div class="sector-map-context-submenu" role="menu">
+                <button type="button" id="sectorMapContextAddAtcSectorBtn" class="sector-map-context-menu-item sector-map-context-submenu-item">Add ATC Sector</button>
+                <button type="button" id="sectorMapContextDeleteAtcSectorBtn" class="sector-map-context-menu-item sector-map-context-submenu-item">Delete ATC Sector</button>
+                <button type="button" id="sectorMapContextEditAtcSectorsBtn" class="sector-map-context-menu-item sector-map-context-submenu-item">Edit ATC Sectors</button>
+            </div>
+        </div>
+        <div class="sector-map-context-submenu-wrap">
+            <div class="sector-map-context-menu-item sector-map-context-submenu-parent" role="menuitem" aria-haspopup="true" aria-expanded="false">
+                <span>Background</span>
+                <span class="sector-map-context-submenu-arrow" aria-hidden="true">›</span>
+            </div>
+            <div class="sector-map-context-submenu" role="menu">
+                <button type="button" id="sectorMapContextAddBackgroundBtn" class="sector-map-context-menu-item sector-map-context-submenu-item">ADD Background</button>
+                <button type="button" id="sectorMapContextDeleteBackgroundBtn" class="sector-map-context-menu-item sector-map-context-submenu-item">Delete Background</button>
+                <button type="button" id="sectorMapContextEditBackgroundBtn" class="sector-map-context-menu-item sector-map-context-submenu-item">Edit Background</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Edit Airspace: choose which background to edit -->
+    <div id="sectorMapBackgroundPickEditModal" class="modal">
+        <div class="modal-content modal-medium">
+            <div class="modal-header">
+                <h2>Edit background</h2>
+                <button type="button" class="modal-close" id="closeSectorMapBackgroundPickEditModalBtn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p class="hint-text" style="margin-bottom: 0.75rem;">Left-click a picture name to open it in the editor.</p>
+                <div id="sectorMapBackgroundEditPickList" class="sector-map-bg-edit-pick-list" role="listbox" aria-label="Background pictures"></div>
+            </div>
+            <div class="modal-footer sector-map-bg-pick-edit-footer">
+                <button type="button" class="btn btn-secondary" id="sectorMapBackgroundPickEditCancelBtn">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Edit Airspace: choose which background to delete -->
+    <div id="sectorMapBackgroundPickDeleteModal" class="modal">
+        <div class="modal-content modal-medium">
+            <div class="modal-header">
+                <h2>Delete background</h2>
+                <button type="button" class="modal-close" id="closeSectorMapBackgroundPickDeleteModalBtn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p class="hint-text" style="margin-bottom: 0.75rem;">Left-click a picture name to delete it.</p>
+                <div id="sectorMapBackgroundDeletePickList" class="sector-map-bg-edit-pick-list" role="listbox" aria-label="Background pictures to delete"></div>
+            </div>
+            <div class="modal-footer sector-map-bg-pick-delete-footer">
+                <button type="button" class="btn btn-danger" id="sectorMapBackgroundPickDeleteDeleteAllBtn">Delete All</button>
+                <button type="button" class="btn btn-secondary" id="sectorMapBackgroundPickDeleteCancelBtn">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Edit Airspace: confirm delete one background -->
+    <div id="sectorMapBackgroundConfirmDeleteOneModal" class="modal">
+        <div class="modal-content modal-small">
+            <div class="modal-header">
+                <h2>Delete background</h2>
+                <button type="button" class="modal-close" id="closeSectorMapBackgroundConfirmDeleteOneModalBtn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p id="sectorMapBackgroundConfirmDeleteOneMessage" class="sector-map-bg-confirm-delete-msg"></p>
+            </div>
+            <div class="modal-footer sector-map-bg-confirm-delete-footer">
+                <button type="button" class="btn btn-danger" id="sectorMapBackgroundConfirmDeleteOneBtn">Delete</button>
+                <button type="button" class="btn btn-secondary" id="sectorMapBackgroundConfirmDeleteOneCancelBtn">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Edit Airspace: confirm delete all backgrounds -->
+    <div id="sectorMapBackgroundConfirmDeleteAllModal" class="modal">
+        <div class="modal-content modal-small">
+            <div class="modal-header">
+                <h2>Delete all backgrounds</h2>
+                <button type="button" class="modal-close" id="closeSectorMapBackgroundConfirmDeleteAllModalBtn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p class="sector-map-bg-confirm-delete-msg">Do you want to delete all backgrounds?</p>
+            </div>
+            <div class="modal-footer sector-map-bg-confirm-delete-all-footer">
+                <button type="button" class="btn btn-danger" id="sectorMapBackgroundConfirmDeleteAllBtn">Delete All</button>
+                <button type="button" class="btn btn-secondary" id="sectorMapBackgroundConfirmDeleteAllCancelBtn">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Edit Airspace: session-only calibrated map background (not saved with sector) -->
+    <div id="sectorMapBackgroundModal" class="modal">
+        <div class="modal-content modal-large">
+            <div class="modal-header">
+                <h2 id="sectorMapBackgroundModalTitle">Add Background</h2>
+                <button type="button" class="modal-close" id="closeSectorMapBackgroundModalBtn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label class="form-label" for="sectorMapBackgroundFileInput">Image file</label>
+                    <input type="file" id="sectorMapBackgroundFileInput" class="form-input" accept="image/*" />
+                    <div class="hint-text">JPG, PNG, WebP, GIF, etc. Used only while editing this airspace; not stored in the sector file.</div>
+                </div>
+                <div id="sectorMapBackgroundCalibPanel" class="sector-map-bg-calib-panel" style="display: none;">
+                    <p id="sectorMapBackgroundCalibHint" class="sector-map-bg-calib-hint" aria-live="polite"></p>
+                    <div class="hint-text sector-map-bg-panzoom-hint" style="margin-bottom: 0.5rem;">
+                        <strong>Zoom &amp; pan:</strong> use the <strong>mouse wheel</strong> on the picture to zoom in or out for precise point placement.
+                        <strong>Middle-click and hold</strong> to drag (pan) the picture when zoomed.
+                        After a point is placed, <strong>drag the orange dot</strong> with the left button to fine-tune it.
+                    </div>
+                    <div id="sectorMapBackgroundImgHost" class="sector-map-bg-img-host">
+                        <div id="sectorMapBackgroundPanZoom" class="sector-map-bg-panzoom-layer">
+                            <img id="sectorMapBackgroundCalibImg" class="sector-map-bg-calib-img" alt="Background calibration" />
+                        </div>
+                        <div id="sectorMapBgMarker1" class="sector-map-bg-calib-marker" style="display: none;" title="Point 1 — drag to move"></div>
+                        <div id="sectorMapBgMarker2" class="sector-map-bg-calib-marker" style="display: none;" title="Point 2 — drag to move"></div>
+                    </div>
+                    <div id="sectorMapBackgroundCoordBlock1" class="sector-map-bg-coord-block" style="display: none;">
+                        <div class="sector-map-bg-coord-block-title">Point 1 — latitude / longitude (DMS)</div>
+                        <div class="hint-text" style="margin-bottom: 0.5rem;">Latitude: <code>DDMMSS</code> + <code>N</code> or <code>S</code> (e.g. <code>232545N</code>). Longitude: <code>DDDMMSS</code> + <code>E</code> or <code>W</code> (e.g. <code>0754255E</code>). No spaces.</div>
+                        <div class="sector-map-bg-coord-row">
+                            <div class="form-group sector-map-bg-coord-field-compact" style="margin: 0;">
+                                <label class="form-label" for="sectorMapBgLat1">Latitude (DDMMSS + N/S)</label>
+                                <input type="text" id="sectorMapBgLat1" class="form-input" placeholder="e.g. 232545N" autocomplete="off" spellcheck="false" />
+                            </div>
+                            <div class="form-group sector-map-bg-coord-field-compact" style="margin: 0;">
+                                <label class="form-label" for="sectorMapBgLon1">Longitude (DDDMMSS + E/W)</label>
+                                <input type="text" id="sectorMapBgLon1" class="form-input" placeholder="e.g. 0754255E" autocomplete="off" spellcheck="false" />
+                            </div>
+                            <div class="form-group sector-map-bg-coord-field-waypoint" style="margin: 0;">
+                                <label class="form-label" for="sectorMapBgExistingWp1">Existing waypoint</label>
+                                <div class="sector-map-bg-wp-get-row">
+                                    <input type="text" id="sectorMapBgExistingWp1" class="form-input sector-map-bg-wp-input" placeholder="Name" autocomplete="off" spellcheck="false" title="Waypoint name in this airspace, then click Get coord." />
+                                    <button type="button" class="btn btn-secondary sector-map-bg-wp-get-btn" id="sectorMapBgGetCoord1">Get coord</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="sectorMapBackgroundCoordBlock2" class="sector-map-bg-coord-block" style="display: none;">
+                        <div class="sector-map-bg-coord-block-title">Point 2 — latitude / longitude (DMS)</div>
+                        <div class="hint-text" style="margin-bottom: 0.5rem;">Same format as point 1.</div>
+                        <div class="sector-map-bg-coord-row">
+                            <div class="form-group sector-map-bg-coord-field-compact" style="margin: 0;">
+                                <label class="form-label" for="sectorMapBgLat2">Latitude (DDMMSS + N/S)</label>
+                                <input type="text" id="sectorMapBgLat2" class="form-input" placeholder="e.g. 232600N" autocomplete="off" spellcheck="false" />
+                            </div>
+                            <div class="form-group sector-map-bg-coord-field-compact" style="margin: 0;">
+                                <label class="form-label" for="sectorMapBgLon2">Longitude (DDDMMSS + E/W)</label>
+                                <input type="text" id="sectorMapBgLon2" class="form-input" placeholder="e.g. 0754300E" autocomplete="off" spellcheck="false" />
+                            </div>
+                            <div class="form-group sector-map-bg-coord-field-waypoint" style="margin: 0;">
+                                <label class="form-label" for="sectorMapBgExistingWp2">Existing waypoint</label>
+                                <div class="sector-map-bg-wp-get-row">
+                                    <input type="text" id="sectorMapBgExistingWp2" class="form-input sector-map-bg-wp-input" placeholder="Name" autocomplete="off" spellcheck="false" title="Waypoint name in this airspace, then click Get coord." />
+                                    <button type="button" class="btn btn-secondary sector-map-bg-wp-get-btn" id="sectorMapBgGetCoord2">Get coord</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer sector-map-bg-modal-footer">
+                <button type="button" class="btn btn-success" id="sectorMapBackgroundAddToMapBtn" disabled>ADD to map</button>
+                <button type="button" class="btn btn-secondary" id="sectorMapBackgroundWizardCancelBtn">Cancel</button>
+            </div>
+        </div>
     </div>
 
     <!-- Edit Airspace: confirm map delete waypoint -->
@@ -2026,20 +2396,55 @@
             </div>
         </div>
     </div>
+
+    <div id="deleteAtcSectorConfirmModal" class="modal">
+        <div class="modal-content modal-small">
+            <div class="modal-header">
+                <h2>Delete ATC sector</h2>
+                <button type="button" class="modal-close" id="closeDeleteAtcSectorConfirmBtn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p id="deleteAtcSectorConfirmMessage" style="margin-bottom: 1rem; color: rgba(245, 247, 250, 0.9);"></p>
+                <div class="form-actions" style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
+                    <button type="button" class="btn btn-danger" id="deleteAtcSectorConfirmDeleteBtn">Delete</button>
+                    <button type="button" class="btn btn-success" id="deleteAtcSectorConfirmCancelBtn">Cancel</button>
+                </div>
+            </div>
+        </div>
+    </div>
     <div id="sectorMapPlacementHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
     <div id="sectorMapDeleteModeHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
     <div id="sectorMapEditModeHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
     <div id="sectorMapAddRouteModeHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
     <div id="sectorMapDeleteRouteModeHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
+    <div id="sectorMapDeleteAtcSectorModeHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
     <div id="sectorMapEditRouteModeHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
+    <div id="sectorMapEditAtcSectorModeHint" class="sector-map-placement-hint" style="display: none;" aria-live="polite"></div>
 
     <div id="sectorMapDeleteRouteDisambigPanel" class="sector-map-delete-route-disambig" style="display: none;" role="listbox" aria-label="Select route to delete"></div>
+    <div id="sectorMapDeleteAtcSectorDisambigPanel" class="sector-map-delete-route-disambig" style="display: none;" role="listbox" aria-label="Select ATC sector to delete"></div>
     <div id="sectorMapEditRouteDisambigPanel" class="sector-map-delete-route-disambig" style="display: none;" role="listbox" aria-label="Select route to edit"></div>
+    <div id="exerciseEditorRouteDisambigPanel" class="sector-map-delete-route-disambig" style="display: none;" role="listbox" aria-label="Select route for flight path"></div>
+
+    <div id="addFlightRoutePickBanner" class="add-flight-route-pick-banner" style="display: none;" aria-live="polite">
+        <span class="add-flight-route-pick-banner-text">Picking route on map — <strong>Middle-click</strong>: waypoint / route segment / position · <strong>Right-click</strong>: menu · Left-drag: pan · Scroll: zoom</span>
+        <button type="button" class="btn btn-secondary add-flight-pick-route-btn" id="addFlightRoutePickCancelBtn">Back to form</button>
+    </div>
+    <div id="addFlightRoutePickContextMenu" class="add-flight-route-pick-context-menu" style="display: none;" role="menu">
+        <button type="button" class="add-flight-route-pick-menu-item" id="addFlightRoutePickMenuUseRoute">Use Route</button>
+        <button type="button" class="add-flight-route-pick-menu-item" id="addFlightRoutePickMenuContinue">Continue Adding</button>
+    </div>
+    <div id="sectorMapEditAtcSectorDisambigPanel" class="sector-map-delete-route-disambig" style="display: none;" role="listbox" aria-label="Select ATC sector to edit"></div>
 
     <!-- Edit Airspace: Save/Cancel while editing route on map -->
     <div id="sectorMapRouteEditCommitMenu" class="sector-map-context-menu" style="display: none;" role="menu">
         <button type="button" id="sectorMapRouteEditSaveBtn" class="sector-map-context-menu-item">Save Route Changes</button>
         <button type="button" id="sectorMapRouteEditCancelPickBtn" class="sector-map-context-menu-item">Cancel</button>
+    </div>
+
+    <div id="sectorMapAtcSectorEditCommitMenu" class="sector-map-context-menu" style="display: none;" role="menu">
+        <button type="button" id="sectorMapAtcSectorEditSaveBtn" class="sector-map-context-menu-item">Save ATC Sector</button>
+        <button type="button" id="sectorMapAtcSectorEditCancelBtn" class="sector-map-context-menu-item">Cancel</button>
     </div>
 
     <!-- Edit Airspace: Save/Cancel while picking route waypoints on map -->

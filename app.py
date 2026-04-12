@@ -11,6 +11,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 
 from flask import Flask, render_template, request, jsonify, send_from_directory
 
@@ -46,6 +47,7 @@ ATM_TRAJECTORY_DL_ROLES = frozenset({'EXE', 'PLN', 'INSTR', 'EVAL', 'OBS', 'HOST
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
 SECTORS_FILE = os.path.join(DATA_DIR, 'sectors.json')
 EXERCISES_FILE = os.path.join(DATA_DIR, 'exercises.json')
+FLOWS_LIBRARY_FILE = os.path.join(DATA_DIR, 'flows.json')
 AIRCRAFT_OVERRIDES_FILE = os.path.join(DATA_DIR, 'aircraft_db_overrides.json')
 TURN_RATE_BANDS_FILE = os.path.join(DATA_DIR, 'turn_rate_bands.json')
 SIM_SETTINGS_PRESETS_FILE = os.path.join(DATA_DIR, 'sim_settings_presets.json')
@@ -267,6 +269,49 @@ def api_save_exercises():
             exercises = []
         _write_json(EXERCISES_FILE, exercises)
         return jsonify({'ok': True})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+
+
+@app.route('/api/flows', methods=['GET'])
+def api_get_flows_library():
+    """Named flow packages (per airspace), stored in flows.json."""
+    data = _read_json(FLOWS_LIBRARY_FILE, [])
+    return jsonify({'flows': data if isinstance(data, list) else []})
+
+
+@app.route('/api/flows', methods=['POST', 'PUT'])
+def api_save_flows_library():
+    """Append a flow package or replace the full library."""
+    try:
+        body = request.get_json(force=True, silent=True) or {}
+        if isinstance(body.get('append'), dict):
+            entry = body['append']
+            flows_list = _read_json(FLOWS_LIBRARY_FILE, [])
+            if not isinstance(flows_list, list):
+                flows_list = []
+            pkg_name = str(entry.get('packageName') or '').strip() or 'Untitled'
+            sector_id = str(entry.get('sectorId') or '').strip()
+            sector_name = str(entry.get('sectorName') or '').strip()
+            raw_flows = entry.get('flows')
+            flows_payload = raw_flows if isinstance(raw_flows, list) else []
+            new_id = f"{int(time.time() * 1000)}_{uuid.uuid4().hex[:10]}"
+            package = {
+                'id': new_id,
+                'packageName': pkg_name,
+                'sectorId': sector_id,
+                'sectorName': sector_name,
+                'savedAt': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                'flows': copy.deepcopy(flows_payload),
+            }
+            flows_list.append(package)
+            _write_json(FLOWS_LIBRARY_FILE, flows_list)
+            return jsonify({'ok': True, 'id': new_id, 'flows': flows_list})
+        flows_list = body.get('flows', [])
+        if not isinstance(flows_list, list):
+            flows_list = []
+        _write_json(FLOWS_LIBRARY_FILE, flows_list)
+        return jsonify({'ok': True, 'flows': flows_list})
     except Exception as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
 
