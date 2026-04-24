@@ -834,6 +834,16 @@ def api_update_session_state(session_id):
         if isinstance(prev_state, dict) and isinstance(body, dict):
             if 'trajectoryAircraftIds' not in body and 'trajectoryAircraftIds' in prev_state:
                 body['trajectoryAircraftIds'] = prev_state['trajectoryAircraftIds']
+        # Monotonic per host PUT so joiners can reject stale HTTP out-of-order GETs without blocking rewind
+        # (rewind lowers simulationSimTimeMs but always carries a newer hostStateSeq).
+        if isinstance(body, dict):
+            prev_seq = 0
+            if isinstance(prev_state, dict):
+                try:
+                    prev_seq = int(prev_state.get('hostStateSeq') or 0)
+                except (TypeError, ValueError):
+                    prev_seq = 0
+            body['hostStateSeq'] = prev_seq + 1
         s['state'] = body
         s['lastHostActivityAt'] = time.time()
         return jsonify({'ok': True})

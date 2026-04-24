@@ -3456,7 +3456,7 @@ function appendJoinerTrailSampleFromHostDisplay(ac) {
     while (ac._joinerTrailSamples.length > 20) ac._joinerTrailSamples.shift();
 }
 
-/** Joiners: master clock from host only — monotonic (never decreases). Local simulationSimTimeMs is not used. */
+/** Joiners: master clock from host only. Local simulationSimTimeMs is not used while joined. */
 function syncJoinerClockFromHostState(state) {
     if (!simulationJoinedSessionId || !state) return;
     if (state.simulationRate != null && isFinite(Number(state.simulationRate))) {
@@ -3464,14 +3464,23 @@ function syncJoinerClockFromHostState(state) {
     }
     if (state.simulationSimTimeMs == null || !isFinite(Number(state.simulationSimTimeMs))) return;
     const hostMs = Math.max(0, Number(state.simulationSimTimeMs));
-    joinerHostDisplaySimTimeMs = Math.max(joinerHostDisplaySimTimeMs ?? 0, hostMs);
-    joinerLastAppliedHostSimTimeMs = Math.max(joinerLastAppliedHostSimTimeMs ?? 0, hostMs);
+    joinerHostDisplaySimTimeMs = hostMs;
+    joinerLastAppliedHostSimTimeMs = hostMs;
+    if (state.hostStateSeq != null && isFinite(Number(state.hostStateSeq))) {
+        joinerLastAppliedHostStateSeq = Number(state.hostStateSeq);
+    }
 }
 
-/** Drop incoming session state if it has no host time or is older than the last applied (out-of-order HTTP). */
+/** Drop incoming session state if it has no host time, or is an older hostStateSeq (stale GET). Without hostStateSeq, fall back to rejecting lower sim time (out-of-order HTTP only; breaks rewind until server sends seq). */
 function shouldIgnoreJoinerIncomingState(state) {
     if (!simulationJoinedSessionId || !state) return false;
     if (state.simulationSimTimeMs == null || !isFinite(Number(state.simulationSimTimeMs))) return true;
+    const seqRaw = state.hostStateSeq;
+    if (seqRaw != null && isFinite(Number(seqRaw))) {
+        const seq = Number(seqRaw);
+        if (joinerLastAppliedHostStateSeq != null && seq < joinerLastAppliedHostStateSeq) return true;
+        return false;
+    }
     const t = Number(state.simulationSimTimeMs);
     if (joinerLastAppliedHostSimTimeMs != null && t < joinerLastAppliedHostSimTimeMs) return true;
     return false;
@@ -5950,10 +5959,12 @@ let simulationSimTimeMs = 0;
 let simulationLastRealTickMs = 0;
 let simulationRate = 1; // 1,2,4,8,16 or -2,-4,-8,-16
 let simulationLastDrawnSecond = null;
-/** Joiners: authoritative host session clock (ms), monotonic — updated only from accepted host state. */
+/** Joiners: authoritative host session clock (ms) from accepted host state (can decrease on host rewind). */
 let joinerHostDisplaySimTimeMs = null;
-/** Joiners: last applied host `simulationSimTimeMs` (reject out-of-order / stale GET responses). */
+/** Joiners: last applied host `simulationSimTimeMs` (legacy ordering when hostStateSeq is absent). */
 let joinerLastAppliedHostSimTimeMs = null;
+/** Joiners: last applied hostStateSeq from GET state (reject stale GET with older seq; rewind increases seq with lower sim time). */
+let joinerLastAppliedHostStateSeq = null;
 // STCA state computed in same tick as aircraft position update, so projections stay in sync with display
 let stcaStateCache = { simSec: null, conflictIds: new Set(), firstBreachPairs: [] };
 
@@ -6002,6 +6013,21 @@ let simulationIsMonitorOnly = false;  // true when user joined a DL session (rea
 /** True when this browser is hosting the live session (not joiner, not single-user with no session id). */
 function isSimulationMultiplayerHost() {
     return !!simulationSessionId;
+}
+
+/** True in any hosted (multiplayer) session — host or joiner. TTS is forced off and the strip control is hidden. */
+function isSimulationHostedMultiplayerSession() {
+    return !!(simulationSessionId || simulationJoinedSessionId);
+}
+
+function stopHostedSessionTts() {
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+    simulationTtsIsSpeaking = false;
+    try {
+        (window.simulationData?.aircraft || []).forEach(ac => {
+            if (ac) clearSimulationAircraftTtsQueue(ac);
+        });
+    } catch (e) {}
 }
 
 /** EXE joiner while a PP is active (heartbeating) on the same ATC sector: ALV/speed/heading/DCT affect display/trajectory only, not aircraft physics. */
@@ -8185,6 +8211,7 @@ function stopSimulationClock(resetUI = false) {
     simulationLastDrawnSecond = null;
     joinerHostDisplaySimTimeMs = null;
     joinerLastAppliedHostSimTimeMs = null;
+    joinerLastAppliedHostStateSeq = null;
     if (resetUI) {
         const el = document.getElementById('simulationClock');
         if (el) el.textContent = '00:00:00';
@@ -8267,6 +8294,7 @@ function stopSimulation() {
     stopJoinAssignModalPolling();
     joinerHostDisplaySimTimeMs = null;
     joinerLastAppliedHostSimTimeMs = null;
+    joinerLastAppliedHostStateSeq = null;
     simulationJoinedSessionId = null;
     simulationIsMonitorOnly = false;
     simulationJoinClientId = null;
@@ -8285,6 +8313,7 @@ function stopSimulation() {
     try { stopSimulationClock(true); } catch (e) {}
     try { setSimulationPaused(false); } catch (e) {}
     try { syncAdvancedLabelPanel(); } catch (e) {}
+    try { updateSimulationTtsUi(); } catch (e) {}
 }
 
 /**
@@ -9643,6 +9672,7 @@ function isSimulationTtsSupported() {
 let simulationTtsIsSpeaking = false;
 
 function isSimulationTtsSpeakingNow() {
+    if (isSimulationHostedMultiplayerSession()) return false;
     try {
         if (!isSimulationTtsSupported()) return false;
         return !!(simulationTtsIsSpeaking || window.speechSynthesis.speaking);
@@ -9653,6 +9683,7 @@ function isSimulationTtsSpeakingNow() {
 
 function simulationSpeakNow(text) {
     try {
+        if (isSimulationHostedMultiplayerSession()) return;
         if (simulationOperationModeId !== 'DL' || simulationIsMonitorOnly) return;
         if (!simulationSettings?.ttsEnabled) return;
         if (!isSimulationTtsSupported()) return;
@@ -9849,6 +9880,7 @@ function bumpSimulationAircraftTtsDueTimes(ac) {
 function ensureSimulationAircraftTtsPump(ac) {
     try {
         if (!ac) return;
+        if (isSimulationHostedMultiplayerSession()) return;
         if (simulationOperationModeId !== 'DL' || simulationIsMonitorOnly) return;
         if (!simulationSettings?.ttsEnabled) return;
         if (!isSimulationTtsSupported()) return;
@@ -9860,6 +9892,10 @@ function ensureSimulationAircraftTtsPump(ac) {
 
         const tick = () => {
             try {
+                if (isSimulationHostedMultiplayerSession()) {
+                    clearSimulationAircraftTtsQueue(ac);
+                    return;
+                }
                 if (simulationOperationModeId !== 'DL' || !simulationSettings?.ttsEnabled || !isSimulationTtsSupported()) {
                     clearSimulationAircraftTtsQueue(ac);
                     return;
@@ -9921,6 +9957,7 @@ function ensureSimulationAircraftTtsPump(ac) {
 function markSimulationAircraftTtsInputStart(ac, type) {
     try {
         if (!ac) return;
+        if (isSimulationHostedMultiplayerSession()) return;
         if (simulationOperationModeId !== 'DL' || simulationIsMonitorOnly) return;
         if (!simulationSettings?.ttsEnabled) return;
         if (!isSimulationTtsSupported()) return;
@@ -9945,6 +9982,7 @@ function markSimulationAircraftTtsInputEnd(ac, type) {
 
 function queueSimulationAircraftTtsReply(ac, type, message) {
     try {
+        if (isSimulationHostedMultiplayerSession()) return;
         if (simulationOperationModeId !== 'DL' || simulationIsMonitorOnly) return;
         if (!simulationSettings?.ttsEnabled) return;
         if (!isSimulationTtsSupported()) return;
@@ -9976,6 +10014,20 @@ function updateSimulationTtsUi() {
     const btn = document.getElementById('simulationTtsToggleBtn');
     const valueEl = document.getElementById('simulationTtsValue');
     if (!btn || !valueEl) return;
+
+    if (isSimulationHostedMultiplayerSession()) {
+        stopHostedSessionTts();
+        btn.style.display = 'none';
+        btn.disabled = true;
+        btn.setAttribute('aria-hidden', 'true');
+        valueEl.textContent = 'OFF';
+        btn.classList.remove('sim-tts-on');
+        btn.classList.add('sim-tts-disabled');
+        btn.title = 'Text-to-Speech is off in hosted sessions';
+        return;
+    }
+    btn.disabled = false;
+    btn.removeAttribute('aria-hidden');
 
     const inDl = (simulationOperationModeId === 'DL') && !simulationIsMonitorOnly;
     btn.style.display = inDl ? '' : 'none';
@@ -17521,13 +17573,12 @@ function drawSimulationCanvas() {
             const isSourceAircraft = (srcId && ac.id === srcId);
             let acColor = (isSourceAircraft || !probeActive) ? aircraftTargetColor : (isHighlighted ? probeHighlightColor : probeDimColor);
             let labelColor = (isSourceAircraft || !probeActive) ? labelBaseColor : (isHighlighted ? probeHighlightColor : probeDimColor);
-            const baseModeSColor = simulationStyle?.modeS?.color || SIM_STYLE_DEFAULTS.modeS.color;
-            let modeSColor = (isSourceAircraft || !probeActive) ? baseModeSColor : (isHighlighted ? probeHighlightColor : probeDimColor);
             let forceLabelColor = (!isSourceAircraft && probeActive && !isHighlighted);
             let flightStatusTintActive = false;
             let flightStatusTintPrimary = null;
             let flightStatusTintSecondary = null;
-            if (!stcaConflictAircraftIds.has(ac.id)) {
+            // XLV / XFL level probing (picker or hold) must win over flight-status tints so matches stay highlighted and non-matches stay dimmed.
+            if (!stcaConflictAircraftIds.has(ac.id) && !probeActive) {
                 const uctx = getSimulationUserAtcSectorContext();
                 if (uctx.mode === 'single') {
                     const fstTint = (key) => {
@@ -17538,7 +17589,6 @@ function drawSimulationCanvas() {
                         flightStatusTintSecondary = (fsc && fsc.secondary) ? fsc.secondary : (dp?.secondary || '#888888');
                         acColor = flightStatusTintSecondary;
                         labelColor = flightStatusTintSecondary;
-                        modeSColor = flightStatusTintSecondary;
                         forceLabelColor = false;
                     };
                     const recvAsm = !!ac.transferReceiverAssumed;
@@ -17560,7 +17610,6 @@ function drawSimulationCanvas() {
             if (stcaConflictAircraftIds.has(ac.id)) {
                 acColor = '#dc2626';
                 labelColor = '#dc2626';
-                modeSColor = '#dc2626';
                 forceLabelColor = true;
                 flightStatusTintActive = false;
             }
@@ -17968,7 +18017,6 @@ function drawSimulationCanvas() {
                 lines,
                 segLines,
                 labelColor,
-                modeSColor,
                 forceLabelColor,
                 flightStatusTintActive,
                 flightStatusTintPrimary: flightStatusTintPrimary || '#C71585',
@@ -18076,14 +18124,14 @@ function drawSimulationCanvas() {
                         if (seg.field === 'ALV' && it.alvModesMismatchFlash) {
                             const flashOn = (Math.floor(performance.now() / 380) % 2) === 0;
                             color = flashOn ? '#dc2626' : '#991b1b';
+                        } else if (segKind === 'mode_s') {
+                            color = simulationStyle?.modeS?.color || SIM_STYLE_DEFAULTS.modeS.color;
+                        } else if (segKind === 'selected_speed') {
+                            color = seg?.color || '#F87171';
                         } else if (it.flightStatusTintActive && it.flightStatusTintPrimary && it.flightStatusTintSecondary) {
                             color = (seg.field === 'CALLSIGN') ? it.flightStatusTintPrimary : it.flightStatusTintSecondary;
                         } else if (it.forceLabelColor) {
                             color = it.labelColor || color;
-                        } else if (segKind === 'mode_s') {
-                            color = it.modeSColor || (simulationStyle?.modeS?.color || SIM_STYLE_DEFAULTS.modeS.color);
-                        } else if (segKind === 'selected_speed') {
-                            color = seg?.color || '#F87171';
                         }
                         simulationCtx.fillStyle = color;
                         const w = simulationCtx.measureText(txt).width;
@@ -26915,6 +26963,7 @@ document.addEventListener('DOMContentLoaded', async function() {
     document.addEventListener('webkitfullscreenchange', updateSimulationFullscreenLabel);
 
     document.getElementById('simulationTtsToggleBtn')?.addEventListener('click', function() {
+        if (isSimulationHostedMultiplayerSession()) return;
         if (simulationOperationModeId !== 'DL' || simulationIsMonitorOnly) return;
         if (!isSimulationTtsSupported()) return;
         const next = !simulationSettings?.ttsEnabled;

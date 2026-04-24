@@ -2093,7 +2093,7 @@
         "pel": 350,
         "rlv": 350,
         "route": "OLPIX M736 GERBU",
-        "spawnTime": 500
+        "spawnTime": 496
       },
       {
         "aircraftType": "B738",
@@ -2264,21 +2264,22 @@
         "spawnTime": 150
       },
       {
-        "aircraftType": "A321",
-        "alv": 1,
+        "id": "17760270748113ee30533ec6d4",
         "callsign": "RYR771",
+        "aircraftType": "A321",
         "departure": "LIPZ",
         "destination": "EHAM",
-        "id": "17760270748113ee30533ec6d4",
-        "pel": 300,
-        "rlv": 300,
         "route": "PZ488 PZ486 PZ477 PZ602 ROKIB BRENO",
-        "spawnTime": 30
+        "spawnTime": 30,
+        "pel": 300,
+        "alv": 1,
+        "rlv": 300,
+        "departureProfile": true
       }
     ],
     "id": "1776026189661",
     "name": "DEMO_RUN_v1",
     "sectorId": "sec_1774947457259_c584188d",
-    "updatedAt": "2026-04-12T21:22:56.172Z"
+    "updatedAt": "2026-04-23T10:29:37.715Z"
   }
 ]
